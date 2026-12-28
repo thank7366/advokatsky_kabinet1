@@ -26,6 +26,10 @@ with conn() as c:
     CREATE TABLE IF NOT EXISTS attachments(id TEXT PRIMARY KEY,message_id INTEGER NOT NULL REFERENCES messages(id) ON DELETE CASCADE,filename TEXT NOT NULL,mime TEXT NOT NULL,path TEXT NOT NULL,size INTEGER NOT NULL);''')
 
 def pw_hash(password,salt): return hashlib.scrypt(password.encode(),salt=salt,n=2**14,r=8,p=1,dklen=32)
+def make_access_code():
+    alphabet='ABCDEFGHJKLMNPQRSTUVWXYZ23456789'
+    raw=''.join(secrets.choice(alphabet) for _ in range(24))
+    return '-'.join(raw[i:i+4] for i in range(0,len(raw),4))
 def clean(s,n): return str(s or '').strip()[:n]
 def rate_ok(key,limit=8,period=300):
     now=time.time(); a=[t for t in RATE.get(key,[]) if now-t<period];
@@ -126,18 +130,25 @@ class H(BaseHTTPRequestHandler):
         ip=self.client_address[0]
         if path in ('/api/register','/api/login','/api/admin/login') and not rate_ok(ip):return self.reply(429,{'error':'Слишком много попыток. Попробуйте позже.'})
         if path=='/api/register':
-            name=clean(d.get('name'),100);contact=clean(d.get('contact'),120);email=clean(d.get('email'),190).lower();password=str(d.get('password',''))
-            if len(name)<2 or len(contact)<3 or not re.fullmatch(r'[^\s@]+@[^\s@]+\.[^\s@]+',email) or len(password)<10:return self.reply(400,{'error':'Проверьте имя, контакт, email и пароль (не менее 10 символов).'})
-            salt=secrets.token_bytes(16); digest=pw_hash(password,salt)
+            name=clean(d.get('name'),100);contact=clean(d.get('contact'),120);email=clean(d.get('email'),190).lower()
+            if len(name)<2 or len(contact)<3 or not re.fullmatch(r'[^\s@]+@[^\s@]+\.[^\s@]+',email):return self.reply(400,{'error':'Проверьте имя, контакт и email.'})
+            access_code=make_access_code();salt=secrets.token_bytes(16);digest=pw_hash(access_code,salt)
             try:
-                with conn() as c:c.execute('INSERT INTO users(name,contact,email,salt,pw,created) VALUES(?,?,?,?,?,?)',(name,contact,email,salt,digest,int(time.time()))); uid=c.execute('SELECT last_insert_rowid()').fetchone()[0]
+                with conn() as c:c.execute('INSERT INTO users(name,contact,email,salt,pw,created) VALUES(?,?,?,?,?,?)',(name,contact,email,salt,digest,int(time.time())));uid=c.execute('SELECT last_insert_rowid()').fetchone()[0]
             except sqlite3.IntegrityError:return self.reply(409,{'error':'Аккаунт с таким email уже существует.'})
-            s,cookie=self.create_session(uid,remember=bool(d.get('remember')));return self.reply(200,{'ok':True,'csrf':s['csrf']},cookie=cookie)
+            s,cookie=self.create_session(uid,remember=bool(d.get('remember')));return self.reply(200,{'ok':True,'csrf':s['csrf'],'access_code':access_code},cookie=cookie)
         if path=='/api/login':
-            email=clean(d.get('email'),190).lower();password=str(d.get('password',''))
+            email=clean(d.get('email'),190).lower();password=str(d.get('credential',d.get('password','')))
             with conn() as c:u=c.execute('SELECT * FROM users WHERE email=?',(email,)).fetchone()
-            if not u or not hmac.compare_digest(pw_hash(password,u['salt']),u['pw']):return self.reply(401,{'error':'Неверный email или пароль.'})
+            if not u or not hmac.compare_digest(pw_hash(password,u['salt']),u['pw']):return self.reply(401,{'error':'Неверный email или ключ доступа.'})
             s,cookie=self.create_session(u['id'],remember=bool(d.get('remember')));return self.reply(200,{'ok':True,'csrf':s['csrf']},cookie=cookie)
+        if path=='/api/access-key':
+            s=self.require()
+            if not s:return
+            if s['admin'] or not self.check_csrf(s,d):return
+            access_code=make_access_code();salt=secrets.token_bytes(16);digest=pw_hash(access_code,salt)
+            with conn() as c:c.execute('UPDATE users SET salt=?,pw=? WHERE id=?',(salt,digest,s['user_id']))
+            return self.reply(200,{'ok':True,'access_code':access_code})
         if path=='/api/admin/login':
             if not ADMIN_PASSWORD:return self.reply(503,{'error':'Администраторский пароль не настроен в переменных сервера.'})
             if not hmac.compare_digest(str(d.get('password','')),ADMIN_PASSWORD):return self.reply(401,{'error':'Неверный пароль.'})
