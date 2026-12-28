@@ -124,7 +124,7 @@ async function loadAntivirus(){
 }
 async function startAntivirus(mode){
  if(avBusy)return;
- const b=mode==='full'?$ ('avFull'):$('avQuick');b.disabled=true;
+ const b=mode==='full'?$('avFull'):$('avQuick');b.disabled=true;
  try{await api('/api/admin/antivirus/start',{mode,csrf});$('avState').textContent='Запущена';avBusy=true;await loadAntivirus()}catch(e){$('avProgressText').textContent=e.message}finally{b.disabled=false}
 }
 $('avQuick').onclick=()=>startAntivirus('quick');
