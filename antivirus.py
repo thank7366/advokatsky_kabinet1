@@ -222,9 +222,9 @@ def send_alert(db_path, run_id):
             configured = c.execute("SELECT value FROM av_settings WHERE key='alert_email'").fetchone()
             recipient = (configured["value"] if configured else os.getenv("AV_ALERT_EMAIL", "")).strip()
             run = c.execute("SELECT mode,findings,started FROM av_runs WHERE id=?", (run_id,)).fetchone()
+            rows = c.execute("SELECT file_path,reason,severity FROM av_findings WHERE run_id=? AND severity IN ('critical','high') LIMIT 30", (run_id,)).fetchall()
         if not recipient or not host:
             return
-            rows = c.execute("SELECT file_path,reason,severity FROM av_findings WHERE run_id=? AND severity IN ('critical','high') LIMIT 30", (run_id,)).fetchall()
         if not run or not rows:
             return
         msg = EmailMessage()
