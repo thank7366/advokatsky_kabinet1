@@ -32,7 +32,13 @@ def make_access_code():
     return '-'.join(raw[i:i+4] for i in range(0,len(raw),4))
 def clean(s,n): return str(s or '').strip()[:n]
 def rate_ok(key,limit=8,period=300):
-    now=time.time(); a=[t for t in RATE.get(key,[]) if now-t<period];
+    now=time.time()
+    # Keep the in-memory limiter bounded during long-running traffic.
+    if len(RATE)>10000:
+        for k,v in list(RATE.items()):
+            if not v or now-v[-1]>900: RATE.pop(k,None)
+        if len(RATE)>10000: RATE.clear()
+    a=[t for t in RATE.get(key,[]) if now-t<period]
     if len(a)>=limit: RATE[key]=a; return False
     a.append(now); RATE[key]=a; return True
 
@@ -42,7 +48,8 @@ class H(BaseHTTPRequestHandler):
     def reply(self,status,obj,ctype='application/json; charset=utf-8',cookie=None):
         b=obj if isinstance(obj,bytes) else json.dumps(obj,ensure_ascii=False).encode()
         self.send_response(status); self.send_header('Content-Type',ctype); self.send_header('Content-Length',str(len(b)))
-        self.send_header('X-Content-Type-Options','nosniff'); self.send_header('X-Frame-Options','DENY'); self.send_header('Referrer-Policy','same-origin'); self.send_header('Permissions-Policy','camera=(), microphone=(), geolocation=()'); self.send_header('Cache-Control','no-store')
+        self.send_header('X-Content-Type-Options','nosniff'); self.send_header('X-Frame-Options','DENY'); self.send_header('Referrer-Policy','same-origin'); self.send_header('Permissions-Policy','camera=(), microphone=(), geolocation=()'); self.send_header('X-Permitted-Cross-Domain-Policies','none'); self.send_header('Cross-Origin-Resource-Policy','same-origin'); self.send_header('Cache-Control','no-store')
+        if self.headers.get('X-Forwarded-Proto')=='https' or os.getenv('RAILWAY_ENVIRONMENT'): self.send_header('Strict-Transport-Security','max-age=31536000; includeSubDomains')
         home=urlparse(self.path).path=='/'
         styles=' https://fonts.googleapis.com' if home else ''
         scripts=' https://cdnjs.cloudflare.com https://cdn.jsdelivr.net' if home else ''
@@ -51,9 +58,12 @@ class H(BaseHTTPRequestHandler):
         if cookie: self.send_header('Set-Cookie',cookie)
         self.end_headers(); self.wfile.write(b)
     def body(self):
-        n=int(self.headers.get('Content-Length','0'))
+        raw_length=self.headers.get('Content-Length','0')
+        if not raw_length.isdigit(): raise ValueError('Некорректный размер запроса')
+        n=int(raw_length)
         limit=29*1024*1024 if urlparse(self.path).path=='/api/messages' else 20000
         if n>limit: raise ValueError('Запрос слишком большой')
+        if n and 'application/json' not in self.headers.get('Content-Type','').lower(): raise ValueError('Ожидался JSON')
         return json.loads(self.rfile.read(n) or b'{}')
     def session(self):
         token=''
@@ -101,7 +111,7 @@ class H(BaseHTTPRequestHandler):
             if not row or (not s['admin'] and row['user_id']!=s['user_id']):return self.reply(404,{'error':'Файл не найден'})
             try:data=Path(row['path']).read_bytes()
             except OSError:return self.reply(404,{'error':'Файл недоступен'})
-            self.send_response(200);self.send_header('Content-Type',row['mime']);self.send_header('Content-Length',str(len(data)));self.send_header('X-Content-Type-Options','nosniff');self.send_header('Content-Disposition',"inline; filename*=UTF-8''"+quote(row['filename']));self.send_header('Cache-Control','private, no-store');self.end_headers();self.wfile.write(data);return
+            self.send_response(200);self.send_header('Content-Type',row['mime']);self.send_header('Content-Length',str(len(data)));self.send_header('X-Content-Type-Options','nosniff');self.send_header('X-Frame-Options','DENY');self.send_header('Content-Security-Policy',"default-src 'none'; sandbox");self.send_header('Content-Disposition',"inline; filename*=UTF-8''"+quote(row['filename']));self.send_header('Cache-Control','private, no-store');self.end_headers();self.wfile.write(data);return
         if path=='/api/me':
             s=self.session()
             if not s:return self.reply(200,{'authenticated':False})
@@ -128,7 +138,11 @@ class H(BaseHTTPRequestHandler):
         try:d=self.body()
         except Exception:return self.reply(400,{'error':'Некорректный запрос'})
         ip=self.client_address[0]
-        if path in ('/api/register','/api/login','/api/admin/login') and not rate_ok(ip):return self.reply(429,{'error':'Слишком много попыток. Попробуйте позже.'})
+        if path in ('/api/register','/api/login','/api/admin/login') and not rate_ok('auth-ip:'+ip,limit=8,period=300):return self.reply(429,{'error':'Слишком много попыток входа. Попробуйте через 5 минут.'})
+        limits={'/api/leads':(5,600),'/api/messages':(15,60),'/api/access-key':(3,3600),'/api/admin/reply':(60,60),'/api/admin/seen':(120,60),'/api/logout':(20,60)}
+        if path in limits:
+            cap,period=limits[path]
+            if not rate_ok('api:'+ip+':'+path,limit=cap,period=period):return self.reply(429,{'error':'Слишком много запросов. Попробуйте позже.'})
         if path=='/api/register':
             name=clean(d.get('name'),100);contact=clean(d.get('contact'),120);email=clean(d.get('email'),190).lower()
             if len(name)<2 or len(contact)<3 or not re.fullmatch(r'[^\s@]+@[^\s@]+\.[^\s@]+',email):return self.reply(400,{'error':'Проверьте имя, контакт и email.'})
@@ -139,6 +153,7 @@ class H(BaseHTTPRequestHandler):
             s,cookie=self.create_session(uid,remember=bool(d.get('remember')));return self.reply(200,{'ok':True,'csrf':s['csrf'],'access_code':access_code},cookie=cookie)
         if path=='/api/login':
             email=clean(d.get('email'),190).lower();password=str(d.get('credential',d.get('password','')))
+            if not rate_ok('login-email:'+hashlib.sha256(email.encode()).hexdigest(),limit=8,period=900):return self.reply(429,{'error':'Слишком много попыток для этого email. Попробуйте позже.'})
             with conn() as c:u=c.execute('SELECT * FROM users WHERE email=?',(email,)).fetchone()
             if not u or not hmac.compare_digest(pw_hash(password,u['salt']),u['pw']):return self.reply(401,{'error':'Неверный email или ключ доступа.'})
             s,cookie=self.create_session(u['id'],remember=bool(d.get('remember')));return self.reply(200,{'ok':True,'csrf':s['csrf']},cookie=cookie)
