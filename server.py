@@ -206,7 +206,8 @@ class H(BaseHTTPRequestHandler):
                 runs=[dict(x) for x in c.execute('SELECT id,mode,status,progress,total,findings,started,finished,engine FROM av_runs ORDER BY started DESC LIMIT 20')]
                 findings=[dict(x) for x in c.execute("SELECT id,run_id,file_path,reason,severity,snippet,status,created FROM av_findings WHERE status!='false_positive' ORDER BY created DESC LIMIT 150")]
                 counts={x['severity']:x['n'] for x in c.execute("SELECT severity,COUNT(*) n FROM av_findings WHERE status='open' GROUP BY severity")}
-            return self.reply(200,{'runs':runs,'findings':findings,'counts':counts,'engines':{'clamav':bool(shutil.which('clamscan')),'yara':bool(shutil.which('yara') and (ROOT/'security'/'rules.yar').is_file()),'pip_audit':bool(shutil.which('pip-audit'))}})
+            settings={x['key']:x['value'] for x in c.execute("SELECT key,value FROM av_settings WHERE key IN ('schedule_hours','next_run')")}
+            return self.reply(200,{'runs':runs,'findings':findings,'counts':counts,'settings':settings,'alert_email_configured':bool(os.getenv('AV_ALERT_EMAIL') and os.getenv('SMTP_HOST')),'engines':{'clamav':bool(shutil.which('clamscan')),'yara':bool(shutil.which('yara') and (ROOT/'security'/'rules.yar').is_file()),'pip_audit':bool(shutil.which('pip-audit'))}})
         return self.reply(404,{'error':'Не найдено'})
     def do_POST(self):
         path=urlparse(self.path).path
@@ -363,6 +364,21 @@ class H(BaseHTTPRequestHandler):
                 return self.reply(400,{'error':str(exc)})
             LOGGER.info('Antivirus scan started: %s (%s)',run_id,mode)
             return self.reply(202,{'ok':True,'run_id':run_id,'message':'Проверка запущена в фоновом режиме.'})
+        if path=='/api/admin/antivirus/settings':
+            s=self.require(True)
+            if not s:return
+            if not self.check_csrf(s,d):return
+            try:hours=int(d.get('interval_hours',0))
+            except (TypeError,ValueError):return self.reply(400,{'error':'Некорректный интервал'})
+            if hours not in (0,6,12,24,48,168):return self.reply(400,{'error':'Выберите интервал из списка'})
+            email=clean(d.get('email'),'190').lower()
+            if email and not re.fullmatch(r'[^\\s@]+@[^\\s@]+\\.[^\\s@]+',email):return self.reply(400,{'error':'Некорректный email'})
+            with av.connect(DB) as c:
+                c.execute("INSERT OR REPLACE INTO av_settings(key,value) VALUES('schedule_hours',?)",(str(hours),))
+                c.execute("INSERT OR REPLACE INTO av_settings(key,value) VALUES('next_run',?)",(str(int(time.time()+hours*3600) if hours else 0),))
+            if email:os.environ['AV_ALERT_EMAIL']=email
+            else:os.environ.pop('AV_ALERT_EMAIL',None)
+            return self.reply(200,{'ok':True,'message':'Расписание сохранено. Для email-уведомлений также нужны SMTP-переменные Railway.'})
         if path=='/api/admin/antivirus/action':
             s=self.require(True)
             if not s:return
@@ -378,4 +394,5 @@ class H(BaseHTTPRequestHandler):
         return self.reply(404,{'error':'Не найдено'})
 
 if __name__=='__main__':
+    av.start_scheduler(DB,ROOT,DATA,UPLOADS)
     ThreadingHTTPServer(('0.0.0.0',int(os.getenv('PORT','8000'))),H).serve_forever()
