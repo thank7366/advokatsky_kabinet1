@@ -1,8 +1,7 @@
-import os, re, json, time, hmac, hashlib, secrets, sqlite3, threading, base64, uuid, logging, shutil, subprocess
+import os, re, json, time, hmac, hashlib, secrets, sqlite3, threading, base64, uuid, logging
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 from urllib.parse import urlparse
 from pathlib import Path
-import antivirus as av
 
 ROOT=Path(__file__).resolve().parent
 DATA=Path(os.getenv('DATA_DIR','/data' if os.getenv('RAILWAY_ENVIRONMENT') else str(ROOT/'data')))
@@ -34,7 +33,6 @@ with conn() as c:
     CREATE TABLE IF NOT EXISTS sessions(token TEXT PRIMARY KEY,user_id INTEGER,admin INTEGER NOT NULL DEFAULT 0,csrf TEXT NOT NULL,expires INTEGER NOT NULL);
     CREATE TABLE IF NOT EXISTS attachments(id TEXT PRIMARY KEY,message_id INTEGER NOT NULL REFERENCES messages(id) ON DELETE CASCADE,filename TEXT NOT NULL,mime TEXT NOT NULL,path TEXT NOT NULL,size INTEGER NOT NULL);
     CREATE TABLE IF NOT EXISTS rate_limits(key TEXT PRIMARY KEY,hits TEXT NOT NULL,updated INTEGER NOT NULL);''')
-av.init_db(DB)
 
 def pw_hash(password,salt): return hashlib.scrypt(password.encode(),salt=salt,n=2**14,r=8,p=1,dklen=32)
 def make_access_code():
@@ -198,16 +196,6 @@ class H(BaseHTTPRequestHandler):
                 msgs=c.execute('SELECT m.*,a.id AS attachment_id,a.filename AS attachment_name,a.mime AS attachment_mime,a.size AS attachment_size FROM messages m LEFT JOIN attachments a ON a.message_id=m.id ORDER BY m.id').fetchall()
                 history=c.execute('SELECT lead_id,old_status,new_status,changed_by,created FROM status_history ORDER BY id').fetchall()
             return self.reply(200,{'leads':[dict(x) for x in rows],'messages':[dict(x) for x in msgs],'history':[dict(x) for x in history]})
-        if path=='/api/admin/antivirus':
-            s=self.require(True)
-            if not s:return
-            av.init_db(DB)
-            with av.connect(DB) as c:
-                runs=[dict(x) for x in c.execute('SELECT id,mode,status,progress,total,findings,started,finished,engine FROM av_runs ORDER BY started DESC LIMIT 20')]
-                findings=[dict(x) for x in c.execute("SELECT id,run_id,file_path,reason,severity,snippet,status,created FROM av_findings WHERE status!='false_positive' ORDER BY created DESC LIMIT 150")]
-                counts={x['severity']:x['n'] for x in c.execute("SELECT severity,COUNT(*) n FROM av_findings WHERE status='open' GROUP BY severity")}
-            settings={x['key']:x['value'] for x in c.execute("SELECT key,value FROM av_settings WHERE key IN ('schedule_hours','next_run','alert_email')")}
-            return self.reply(200,{'runs':runs,'findings':findings,'counts':counts,'settings':settings,'alert_email_configured':bool(settings.get('alert_email') and os.getenv('SMTP_HOST')),'engines':{'clamav':bool(shutil.which('clamscan')),'yara':bool(shutil.which('yara') and (ROOT/'security'/'rules.yar').is_file()),'pip_audit':bool(shutil.which('pip-audit'))}})
         return self.reply(404,{'error':'Не найдено'})
     def do_POST(self):
         path=urlparse(self.path).path
@@ -310,23 +298,6 @@ class H(BaseHTTPRequestHandler):
                     aid=uuid.uuid4().hex;stored=UPLOADS/(aid+ALLOWED_MEDIA[mime]);stored.write_bytes(file_data)
                     c.execute('INSERT INTO attachments(id,message_id,filename,mime,path,size) VALUES(?,?,?,?,?,?)',(aid,mid,filename,mime,str(stored),len(file_data)))
             return self.reply(200,{'ok':True})
-        if path=='/api/admin/scan-attachment':
-            s=self.require(True)
-            if not s:return
-            if not self.check_csrf(s,d):return
-            aid=clean(d.get('attachment_id'),64)
-            if not re.fullmatch(r'[a-f0-9]{32}',aid):return self.reply(400,{'error':'Некорректное вложение'})
-            with conn() as c:
-                row=c.execute('SELECT a.path,a.filename,a.size FROM attachments a JOIN messages m ON m.id=a.message_id JOIN leads l ON l.id=m.lead_id WHERE a.id=?',(aid,)).fetchone()
-            if not row:return self.reply(404,{'error':'Вложение не найдено'})
-            scanner=shutil.which('clamscan')
-            if not scanner:return self.reply(503,{'ok':False,'status':'unavailable','engine':'ClamAV','message':'Антивирусный движок ClamAV не установлен на сервере. Файл не объявлен безопасным.'})
-            try:
-                result=subprocess.run([scanner,'--no-summary','--infected',row['path']],capture_output=True,text=True,timeout=45,check=False)
-            except subprocess.TimeoutExpired:return self.reply(503,{'ok':False,'status':'timeout','engine':'ClamAV','message':'Проверка превысила лимит времени. Повторите позже.'})
-            if result.returncode==1:return self.reply(200,{'ok':True,'status':'infected','engine':'ClamAV','message':'Обнаружена угроза. Не скачивайте и не открывайте файл.'})
-            if result.returncode==0:return self.reply(200,{'ok':True,'status':'clean','engine':'ClamAV','message':'ClamAV не обнаружил известных угроз в этом файле.'})
-            return self.reply(503,{'ok':False,'status':'error','engine':'ClamAV','message':'Антивирус не смог завершить проверку. Файл не объявлен безопасным.'})
         if path=='/api/admin/seen':
             s=self.require(True)
             if not s:return
@@ -353,45 +324,7 @@ class H(BaseHTTPRequestHandler):
                 if current!=status:c.execute('INSERT INTO status_history(lead_id,old_status,new_status,changed_by,created) VALUES(?,?,?,?,?)',(lead,current,status,'admin',now))
                 c.execute('UPDATE leads SET status=? WHERE id=?',(status,lead))
             return self.reply(200,{'ok':True})
-        if path=='/api/admin/antivirus/start':
-            s=self.require(True)
-            if not s:return
-            if not self.check_csrf(s,d):return
-            mode=clean(d.get('mode'),'10')
-            try:
-                run_id=av.start_scan(DB,ROOT,DATA,UPLOADS,mode)
-            except ValueError as exc:
-                return self.reply(400,{'error':str(exc)})
-            LOGGER.info('Antivirus scan started: %s (%s)',run_id,mode)
-            return self.reply(202,{'ok':True,'run_id':run_id,'message':'Проверка запущена в фоновом режиме.'})
-        if path=='/api/admin/antivirus/settings':
-            s=self.require(True)
-            if not s:return
-            if not self.check_csrf(s,d):return
-            try:hours=int(d.get('interval_hours',0))
-            except (TypeError,ValueError):return self.reply(400,{'error':'Некорректный интервал'})
-            if hours not in (0,6,12,24,48,168):return self.reply(400,{'error':'Выберите интервал из списка'})
-            email=clean(d.get('email'),190).lower()
-            if email and not re.fullmatch(r'[^\s@]+@[^\s@]+\.[^\s@]+',email):return self.reply(400,{'error':'Некорректный email'})
-            with av.connect(DB) as c:
-                c.execute("INSERT OR REPLACE INTO av_settings(key,value) VALUES('schedule_hours',?)",(str(hours),))
-                c.execute("INSERT OR REPLACE INTO av_settings(key,value) VALUES('next_run',?)",(str(int(time.time()+hours*3600) if hours else 0),))
-                c.execute("INSERT OR REPLACE INTO av_settings(key,value) VALUES('alert_email',?)",(email,))
-            return self.reply(200,{'ok':True,'message':'Расписание сохранено. Для email-уведомлений также нужны SMTP-переменные Railway.'})
-        if path=='/api/admin/antivirus/action':
-            s=self.require(True)
-            if not s:return
-            if not self.check_csrf(s,d):return
-            action_name=clean(d.get('action'),'32')
-            finding_id=clean(d.get('finding_id'),'32')
-            try:
-                av.action(DB,finding_id,action_name,DATA/'quarantine','main-admin')
-            except (ValueError,LookupError,FileExistsError) as exc:
-                return self.reply(400,{'error':str(exc)})
-            LOGGER.info('Antivirus action %s on finding %s by main admin',action_name,finding_id)
-            return self.reply(200,{'ok':True,'message':'Действие записано в журнал.'})
         return self.reply(404,{'error':'Не найдено'})
 
 if __name__=='__main__':
-    av.start_scheduler(DB,ROOT,DATA,UPLOADS)
     ThreadingHTTPServer(('0.0.0.0',int(os.getenv('PORT','8000'))),H).serve_forever()
