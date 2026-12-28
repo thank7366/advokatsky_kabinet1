@@ -53,6 +53,11 @@ h1,h2,h3,p{margin-top:0}h1{font:200 27px/1.2 Inter,system-ui,sans-serif;letter-s
 <h2>Результаты проверки</h2><div id="avFindings"><div class="empty">Запусти проверку, чтобы получить отчёт.</div></div>
 <h2 style="margin-top:20px">История проверок</h2><div id="avRuns" class="sub">Проверок пока нет.</div>
 <p class="sub" style="margin-top:12px">ClamAV, YARA и pip-audit показываются как доступные только при наличии соответствующих программ и правил на сервере. Отсутствие движка не считается чистым результатом.</p>
+<div class="toolbar" style="margin-top:14px;align-items:end">
+<label class="field" style="flex:1;min-width:170px"><span>Автопроверка</span><select id="avInterval"><option value="0">Выключена</option><option value="6">Каждые 6 часов</option><option value="12">Каждые 12 часов</option><option value="24">Ежедневно</option><option value="48">Раз в 2 дня</option><option value="168">Еженедельно</option></select></label>
+<label class="field" style="flex:2;min-width:200px"><span>Email для предупреждений</span><input id="avEmail" type="email" placeholder="admin@example.com" autocomplete="email"></label>
+<button id="avSaveSettings" type="button" class="btn secondary">Сохранить расписание</button>
+</div><p id="avSettingsNote" class="sub">Для отправки писем настрой SMTP_HOST, SMTP_PORT, SMTP_USER, SMTP_PASSWORD и SMTP_FROM в Railway Variables.</p>
 </section>
 <div class="grid">
 <section class="box">
