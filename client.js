@@ -72,11 +72,14 @@ $('register').onsubmit=async e=>{e.preventDefault();try{
  await api('/api/register',d);await enter()
 }catch(x){$('authError').textContent=x.message}};
 $('newLead').onsubmit=async e=>{e.preventDefault();try{const d=Object.fromEntries(new FormData(e.target));await api('/api/leads',{...d,csrf});e.target.reset();$('leadNotice').textContent='Заявка отправлена.';await refresh(false)}catch(x){$('leadNotice').textContent=x.message}};
+function showSelectedFile(input){const f=input.files[0];if(f){$('photoFile').value=input.id==='photoFile'?input.value:'';$('videoFile').value=input.id==='videoFile'?input.value:'';$('selectedFile').textContent=f.name+' · '+(f.size/1024/1024).toFixed(2)+' МБ'}else $('selectedFile').textContent='Файл не выбран'}
+$('photoFile').onchange=()=>showSelectedFile($('photoFile'));
+$('videoFile').onchange=()=>showSelectedFile($('videoFile'));
 $('sendMessage').onsubmit=async e=>{e.preventDefault();try{
- const d=Object.fromEntries(new FormData(e.target));const file=$('messageFile').files[0];let attachment=null;
+ const d=Object.fromEntries(new FormData(e.target));const file=$('photoFile').files[0]||$('videoFile').files[0];let attachment=null;
  if(file){if(file.size>20*1024*1024)throw Error('Максимальный размер файла — 20 МБ.');if(!(file.type.startsWith('image/')||file.type.startsWith('video/')))throw Error('Можно прикреплять только фото и видео.');attachment={name:file.name,mime:file.type,data:await new Promise((resolve,reject)=>{const r=new FileReader();r.onload=()=>resolve(r.result);r.onerror=()=>reject(Error('Не удалось прочитать файл'));r.readAsDataURL(file)})}}
  if(!String(d.body||'').trim()&&!attachment)throw Error('Напишите сообщение или прикрепите фото/видео.');
- await api('/api/messages',{body:d.body||'',attachment,lead_id:selected,csrf});e.target.reset();$('chatNotice').textContent='Сообщение отправлено.';await refresh(false)
+ await api('/api/messages',{body:d.body||'',attachment,lead_id:selected,csrf});e.target.reset();$('selectedFile').textContent='Файл не выбран';$('chatNotice').textContent='Сообщение отправлено.';await refresh(false)
  }catch(x){$('chatNotice').textContent=x.message}};
 $('logout').onclick=async()=>{await api('/api/logout',{csrf});location.reload()};
 (async()=>{try{await enter()}catch(e){}})();
