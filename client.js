@@ -65,12 +65,12 @@ function rememberEmail(email,enabled){
 }
 try{const saved=localStorage.getItem('cabinet_saved_email');if(saved){$('loginEmail').value=saved;$('registerEmail').value=saved}}catch(e){}
 $('login').onsubmit=async e=>{e.preventDefault();try{
- const d=Object.fromEntries(new FormData(e.target));d.remember=$('loginRemember').checked;
+ const d=Object.fromEntries(new FormData(e.target));d.remember=true;
  rememberEmail(d.email,$('rememberEmail').checked);
  await api('/api/login',d);await enter()
 }catch(x){$('authError').textContent=x.message}};
 $('register').onsubmit=async e=>{e.preventDefault();try{
- const d=Object.fromEntries(new FormData(e.target));d.remember=$('registerRemember').checked;
+ const d=Object.fromEntries(new FormData(e.target));d.remember=true;
  rememberEmail(d.email,$('rememberRegisterEmail').checked);
  const result=await api('/api/register',d);await enter();showAccessKey(result.access_code,'Это ваш персональный ключ. Скопируйте и сохраните его сейчас: повторно показать этот же ключ система не сможет.');
 }catch(x){$('authError').textContent=x.message}};
