@@ -1,6 +1,6 @@
 # Build on source archive changes in the isolated mod branch.
 # A checksum gate prevents any corrupted upload from entering the build.
-name: Build The Watcher 1.1.0 (Forge 1.20.1)
+name: Build The Watcher 1.2.0 Release (Forge 1.20.1)
 
 on:
   push:
@@ -8,6 +8,7 @@ on:
       - the-watcher-build
     paths:
       - 'the-watcher-1.1.0-source.tar.xz'
+      - 'release_patch/**'
       - '.github/workflows/build-watcher.yml'
 
 permissions:
@@ -32,8 +33,10 @@ jobs:
         run: echo "7df2a0c9600f6c7b8999202aeae03858884e90e6f4efa3eed39ca847532505c2  the-watcher-1.1.0-source.tar.xz" | sha256sum -c -
       - name: Extract v1.1.0 sources
         run: tar -xJf the-watcher-1.1.0-source.tar.xz
-      - name: Fix Forge 1.20.1 cave sound holder call
-        run: sed -i 's/SoundEvents.AMBIENT_CAVE, SoundSource.HOSTILE/SoundEvents.AMBIENT_CAVE.value(), SoundSource.HOSTILE/' src/main/java/com/horror/watcher/entity/WatcherEntity.java
+      - name: Apply 1.2.0 release improvements
+        run: |
+          cp -R ../release_patch/src/main/java/. src/main/java/
+          sed -i "s/version = '1.1.0'/version = '1.2.0'/" build.gradle
         working-directory: watcher_mod
       - name: Build mod
         run: gradle --no-daemon build
@@ -41,6 +44,6 @@ jobs:
       - name: Upload mod JAR
         uses: actions/upload-artifact@v4
         with:
-          name: the-watcher-forge-1.20.1-v1.1.0
+          name: the-watcher-forge-1.20.1-v1.2.0
           path: watcher_mod/build/libs/*.jar
           if-no-files-found: error
