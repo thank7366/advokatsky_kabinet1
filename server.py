@@ -261,7 +261,7 @@ class H(BaseHTTPRequestHandler):
                 with conn() as c:
                     c.execute('INSERT INTO users(name,contact,email,salt,pw,created) VALUES(?,?,?,?,?,?)',(name,contact,guest_email,salt,digest,int(time.time())))
                     user_id=c.execute('SELECT last_insert_rowid()').fetchone()[0]
-                message='Имя: '+name+'\\nКонтакт: '+contact+'\\n\\n'+message
+                message='Имя: '+name+'\nКонтакт: '+contact+'\n\n'+message
             with conn() as c:
                 now=int(time.time());c.execute('INSERT INTO leads(user_id,topic,message,created) VALUES(?,?,?,?)',(user_id,topic,message,now));lead_id=c.execute('SELECT last_insert_rowid()').fetchone()[0]
                 c.execute("INSERT INTO status_history(lead_id,old_status,new_status,changed_by,created) VALUES(?,NULL,'Новая','system',?)",(lead_id,now))
