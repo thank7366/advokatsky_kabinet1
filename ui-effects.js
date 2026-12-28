@@ -36,7 +36,7 @@ toggle.addEventListener("click",()=>{enabled=!enabled;try{localStorage.setItem("
 document.addEventListener("DOMContentLoaded",()=>{
  document.body.append(toggle);
  document.addEventListener("click",e=>{
-  const el=e.target.closest("button,.btn,.attach-btn,a[role=button]");if(!el)return;
+  const el=e.target.closest("button,.btn,.attach-btn,a[role=button]");if(!el||el===toggle)return;
   el.classList.add("fx-ripple");
   const kind=el.matches("form button[type=submit],form button:not([type]),button[type=submit]")?"submit":el.matches("a")?"nav":el.matches("[aria-pressed]")?"toggle":"tap";
   play(kind);
