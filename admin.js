@@ -32,6 +32,20 @@ function render(){
  $('title').textContent='Заявка №'+l.id+' · '+l.name;
  $('details').innerHTML='<div class="detail-grid"><div class="detail"><span>EMAIL</span><b>'+esc(l.email)+'</b></div><div class="detail"><span>КОНТАКТ</span><b>'+esc(l.contact)+'</b></div><div class="detail"><span>ТЕМА</span><b>'+esc(l.topic)+'</b></div><div class="detail"><span>СТАТУС</span><b>'+esc(l.status)+'</b></div></div><div class="detail" style="margin-top:8px"><span>ПЕРВОНАЧАЛЬНОЕ ОБРАЩЕНИЕ</span>'+esc(l.message)+'</div>';
  $('chat').innerHTML='';
+ const attachments=messages.filter(m=>m.lead_id===selected&&m.attachment_id);
+ if(attachments.length){
+  const scan=document.createElement('div');scan.className='status-timeline';
+  scan.innerHTML='<b>Проверка вложений</b><p class="sub">Сканирование серверным ClamAV. Если движок не установлен, результат будет «недоступно», а файл не будет помечен безопасным.</p>';
+  attachments.forEach(m=>{
+   const line=document.createElement('div');line.className='status-event';
+   const label=document.createElement('span');label.textContent=m.attachment_name||'Вложение';
+   const button=document.createElement('button');button.type='button';button.className='btn secondary';button.textContent='Проверить';
+   const result=document.createElement('small');result.textContent='Не проверено';
+   button.onclick=async()=>{button.disabled=true;result.textContent='Проверка…';try{const d=await api('/api/admin/scan-attachment',{attachment_id:m.attachment_id,csrf});result.textContent=d.message;result.style.color=d.status==='clean'?'#9cdbbd':d.status==='infected'?'#ffaaa3':'#d5c5a0'}catch(err){result.textContent=err.message;result.style.color='#ffaaa3'}finally{button.disabled=false}};
+   line.append(label,button,result);scan.append(line);
+  });
+  $('chat').append(scan);
+ }
  const events=history.filter(h=>h.lead_id===selected);
  const timeline=document.createElement('div');timeline.className='status-timeline';timeline.innerHTML='<b>История статуса</b>'+(events.length?events.map(h=>'<div class="status-event"><span>'+esc(h.old_status||'Создана')+' → '+esc(h.new_status)+'</span><small>'+new Date(h.created*1000).toLocaleString('ru-RU')+'</small></div>').join(''):'<small>Изменений пока нет.</small>');$('chat').append(timeline);
  const thread=messages.filter(m=>m.lead_id===selected);
