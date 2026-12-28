@@ -34,7 +34,11 @@ class H(BaseHTTPRequestHandler):
         b=obj if isinstance(obj,bytes) else json.dumps(obj,ensure_ascii=False).encode()
         self.send_response(status); self.send_header('Content-Type',ctype); self.send_header('Content-Length',str(len(b)))
         self.send_header('X-Content-Type-Options','nosniff'); self.send_header('X-Frame-Options','DENY'); self.send_header('Referrer-Policy','same-origin'); self.send_header('Permissions-Policy','camera=(), microphone=(), geolocation=()'); self.send_header('Cache-Control','no-store')
-        self.send_header('Content-Security-Policy',"default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'")
+        home=urlparse(self.path).path=='/'
+        styles=' https://fonts.googleapis.com' if home else ''
+        scripts=' https://cdnjs.cloudflare.com https://cdn.jsdelivr.net' if home else ''
+        fonts="font-src 'self' https://fonts.gstatic.com; " if home else ''
+        self.send_header('Content-Security-Policy',f"default-src 'self'; img-src 'self' data:; {fonts}style-src 'self' 'unsafe-inline'{styles}; script-src 'self' 'unsafe-inline'{scripts}; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'")
         if cookie: self.send_header('Set-Cookie',cookie)
         self.end_headers(); self.wfile.write(b)
     def body(self):
