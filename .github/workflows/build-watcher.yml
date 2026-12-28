@@ -6,7 +6,7 @@ on:
     branches:
       - the-watcher-build
     paths:
-      - 'the-watcher-1.1.0-source.tar.gz'
+      - 'the-watcher-1.1.0-source.tar.xz'
       - '.github/workflows/build-watcher.yml'
 
 permissions:
@@ -27,8 +27,10 @@ jobs:
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.8'
+      - name: Verify source archive
+        run: echo "7df2a0c9600f6c7b8999202aeae03858884e90e6f4efa3eed39ca847532505c2  the-watcher-1.1.0-source.tar.xz" | sha256sum -c -
       - name: Extract v1.1.0 sources
-        run: tar -xzf the-watcher-1.1.0-source.tar.gz
+        run: tar -xJf the-watcher-1.1.0-source.tar.xz
       - name: Build mod
         run: gradle --no-daemon build
         working-directory: watcher_mod
