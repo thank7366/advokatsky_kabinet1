@@ -233,7 +233,7 @@ def send_alert(db_path, run_id):
         msg["To"] = recipient
         msg.set_content("Антивирус сайта обнаружил подозрительные элементы.\n\n" + "\n".join(f"{x['severity']}: {x['file_path']} — {x['reason']}" for x in rows) + "\n\nПроверьте отчёт в админ-панели.")
         port = int(os.getenv("SMTP_PORT", "587"))
-        with smtplib.SMTP_SSL(host, port, timeout=15) if os.getenv("SMTP_USE_SSL") == "1" else smtplib.SMTP(host, port, timeout=15) as smtp:
+        with (smtplib.SMTP_SSL(host, port, timeout=15) if os.getenv("SMTP_USE_SSL") == "1" else smtplib.SMTP(host, port, timeout=15)) as smtp:
             if os.getenv("SMTP_USE_SSL") != "1":
                 smtp.starttls()
             user, password = os.getenv("SMTP_USER", ""), os.getenv("SMTP_PASSWORD", "")
