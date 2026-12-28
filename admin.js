@@ -1,4 +1,4 @@
-let csrf='',leads=[],messages=[],selected=0,onlyUnread=false,loading=false;
+let csrf='',leads=[],messages=[],selected=0,onlyUnread=false,loading=false,lastLoadedAt=null;
 const $=id=>document.getElementById(id);
 async function api(url,data){
  const r=await fetch(url,{method:data?'POST':'GET',headers:data?{'Content-Type':'application/json'}:{},body:data?JSON.stringify(data):undefined});
@@ -43,8 +43,8 @@ function render(){
 }
 async function load(silent=false){
  if(loading)return;loading=true;$('refresh').disabled=true;
- try{const d=await api('/api/admin/data');leads=d.leads||[];messages=d.messages||[];render();$('updated').textContent='Обновлено: '+new Date().toLocaleTimeString('ru-RU')}
- catch(e){if(!silent)$('notice').textContent=e.message}
+ try{const d=await api('/api/admin/data');leads=d.leads||[];messages=d.messages||[];render();lastLoadedAt=new Date();$('updated').textContent='Обновлено: '+lastLoadedAt.toLocaleTimeString('ru-RU');updateSettings(true)}
+ catch(e){updateSettings(false,e.message);if(!silent)$('notice').textContent=e.message}
  finally{loading=false;$('refresh').disabled=false}
 }
 async function openLead(id){
@@ -59,3 +59,7 @@ $('search').oninput=render;$('statusFilter').onchange=render;
 $('refresh').onclick=()=>load();
 $('logout').onclick=async()=>{try{await api('/api/logout',{csrf})}finally{location.reload()}};
 setInterval(()=>{if(!$('panel').classList.contains('hidden'))load(true)},12000);
+function updateSettings(serverOk,error=''){const s=$('siteStatus');if(!s)return;s.textContent=serverOk?'Доступен':'Нет связи';s.style.color=serverOk?'#9cdbbd':'#ffaaa3';$('sessionStatus').textContent=serverOk?'Активна':'Проверка';$('dataStatus').textContent=lastLoadedAt?lastLoadedAt.toLocaleTimeString('ru-RU'):'Нет данных';$('browserStatus').textContent=navigator.onLine?'В сети':'Офлайн';$('browserStatus').style.color=navigator.onLine?'#9cdbbd':'#ffaaa3';}
+$('settingsToggle').onclick=()=>{$('settingsPanel').classList.toggle('hidden');if(!$('settingsPanel').classList.contains('hidden'))updateSettings(true)};
+$('settingsClose').onclick=()=>$('settingsPanel').classList.add('hidden');
+addEventListener('online',()=>updateSettings(!!lastLoadedAt));addEventListener('offline',()=>updateSettings(false,'Нет соединения'));
