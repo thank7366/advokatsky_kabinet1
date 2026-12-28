@@ -2,6 +2,7 @@ import os, re, json, time, hmac, hashlib, secrets, sqlite3, threading, base64, u
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 from urllib.parse import urlparse
 from pathlib import Path
+import antivirus as av
 
 ROOT=Path(__file__).resolve().parent
 DATA=Path(os.getenv('DATA_DIR','/data' if os.getenv('RAILWAY_ENVIRONMENT') else str(ROOT/'data')))
@@ -33,6 +34,7 @@ with conn() as c:
     CREATE TABLE IF NOT EXISTS sessions(token TEXT PRIMARY KEY,user_id INTEGER,admin INTEGER NOT NULL DEFAULT 0,csrf TEXT NOT NULL,expires INTEGER NOT NULL);
     CREATE TABLE IF NOT EXISTS attachments(id TEXT PRIMARY KEY,message_id INTEGER NOT NULL REFERENCES messages(id) ON DELETE CASCADE,filename TEXT NOT NULL,mime TEXT NOT NULL,path TEXT NOT NULL,size INTEGER NOT NULL);
     CREATE TABLE IF NOT EXISTS rate_limits(key TEXT PRIMARY KEY,hits TEXT NOT NULL,updated INTEGER NOT NULL);''')
+av.init_db(DB)
 
 def pw_hash(password,salt): return hashlib.scrypt(password.encode(),salt=salt,n=2**14,r=8,p=1,dklen=32)
 def make_access_code():
@@ -196,6 +198,15 @@ class H(BaseHTTPRequestHandler):
                 msgs=c.execute('SELECT m.*,a.id AS attachment_id,a.filename AS attachment_name,a.mime AS attachment_mime,a.size AS attachment_size FROM messages m LEFT JOIN attachments a ON a.message_id=m.id ORDER BY m.id').fetchall()
                 history=c.execute('SELECT lead_id,old_status,new_status,changed_by,created FROM status_history ORDER BY id').fetchall()
             return self.reply(200,{'leads':[dict(x) for x in rows],'messages':[dict(x) for x in msgs],'history':[dict(x) for x in history]})
+        if path=='/api/admin/antivirus':
+            s=self.require(True)
+            if not s:return
+            av.init_db(DB)
+            with av.connect(DB) as c:
+                runs=[dict(x) for x in c.execute('SELECT id,mode,status,progress,total,findings,started,finished,engine FROM av_runs ORDER BY started DESC LIMIT 20')]
+                findings=[dict(x) for x in c.execute("SELECT id,run_id,file_path,reason,severity,snippet,status,created FROM av_findings WHERE status!='false_positive' ORDER BY created DESC LIMIT 150")]
+                counts={x['severity']:x['n'] for x in c.execute("SELECT severity,COUNT(*) n FROM av_findings WHERE status='open' GROUP BY severity")}
+            return self.reply(200,{'runs':runs,'findings':findings,'counts':counts,'engines':{'clamav':bool(shutil.which('clamscan')),'yara':bool(shutil.which('yara') and (ROOT/'security'/'rules.yar').is_file()),'pip_audit':bool(shutil.which('pip-audit'))}})
         return self.reply(404,{'error':'Не найдено'})
     def do_POST(self):
         path=urlparse(self.path).path
@@ -341,6 +352,29 @@ class H(BaseHTTPRequestHandler):
                 if current!=status:c.execute('INSERT INTO status_history(lead_id,old_status,new_status,changed_by,created) VALUES(?,?,?,?,?)',(lead,current,status,'admin',now))
                 c.execute('UPDATE leads SET status=? WHERE id=?',(status,lead))
             return self.reply(200,{'ok':True})
+        if path=='/api/admin/antivirus/start':
+            s=self.require(True)
+            if not s:return
+            if not self.check_csrf(s,d):return
+            mode=clean(d.get('mode'),'10')
+            try:
+                run_id=av.start_scan(DB,ROOT,DATA,UPLOADS,mode)
+            except ValueError as exc:
+                return self.reply(400,{'error':str(exc)})
+            LOGGER.info('Antivirus scan started: %s (%s)',run_id,mode)
+            return self.reply(202,{'ok':True,'run_id':run_id,'message':'Проверка запущена в фоновом режиме.'})
+        if path=='/api/admin/antivirus/action':
+            s=self.require(True)
+            if not s:return
+            if not self.check_csrf(s,d):return
+            action_name=clean(d.get('action'),'32')
+            finding_id=clean(d.get('finding_id'),'32')
+            try:
+                av.action(DB,finding_id,action_name,DATA/'quarantine','main-admin')
+            except (ValueError,LookupError,FileExistsError) as exc:
+                return self.reply(400,{'error':str(exc)})
+            LOGGER.info('Antivirus action %s on finding %s by main admin',action_name,finding_id)
+            return self.reply(200,{'ok':True,'message':'Действие записано в журнал.'})
         return self.reply(404,{'error':'Не найдено'})
 
 if __name__=='__main__':
