@@ -376,8 +376,7 @@ class H(BaseHTTPRequestHandler):
             with av.connect(DB) as c:
                 c.execute("INSERT OR REPLACE INTO av_settings(key,value) VALUES('schedule_hours',?)",(str(hours),))
                 c.execute("INSERT OR REPLACE INTO av_settings(key,value) VALUES('next_run',?)",(str(int(time.time()+hours*3600) if hours else 0),))
-            if email:os.environ['AV_ALERT_EMAIL']=email
-            else:os.environ.pop('AV_ALERT_EMAIL',None)
+                c.execute("INSERT OR REPLACE INTO av_settings(key,value) VALUES('alert_email',?)",(email,))
             return self.reply(200,{'ok':True,'message':'Расписание сохранено. Для email-уведомлений также нужны SMTP-переменные Railway.'})
         if path=='/api/admin/antivirus/action':
             s=self.require(True)
