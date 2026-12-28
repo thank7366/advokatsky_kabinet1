@@ -72,7 +72,7 @@ html.lite *{backdrop-filter:none!important}html.lite body::after,html.lite .weig
 <section id="principles"><h2 class="r">Принципы работы</h2><div class="pr r">
 <div><h3>Конфиденциальность</h3><p>Ваши обстоятельства не обсуждаются с посторонними.</p></div><div><h3>Честная оценка</h3><p>Называем риски и не обещаем исход дела.</p></div>
 <div><h3>Ясный план</h3><p>Вы знаете, что происходит и какой шаг следующий.</p></div><div><h3>Определённые условия</h3><p>Объём помощи и вознаграждение закрепляются в соглашении.</p></div></div></section>
-<section id="contacts" class="dark"><div class="two"><div class="r"><h2>Контакты</h2><a class="big" href="tel:+79065877777">+7 (906) 587-77-77</a><a class="big" href="https://t.me/advokat36" target="_blank" rel="noopener">Telegram @advokat36</a><button class="btn" id="copy" type="button" style="margin-top:24px">Скопировать номер</button></div>
+<section id="contacts" class="dark"><div class="two"><div class="r"><h2>Контакты</h2><a class="big" href="tel:+79065877777">+7 (906) 587-77-77</a><a class="big" href="https://t.me/advokat36" target="_blank" rel="noopener">Telegram @advokat36</a><button class="btn" id="copy" type="button" style="margin-top:24px">Скопировать номер</button><p id="total" style="margin-top:32px" hidden>Всего запросов за всё время: <b class="big" style="margin:0"></b></p></div>
 <form id="f" class="r"><h3>Обращение к адвокату</h3><label>Ваше имя<input id="fname" required minlength="2" maxlength="80" autocomplete="name"></label><label>Телефон, почта или Telegram<input id="fcontact" required minlength="5" maxlength="80"></label><label>Тема<input id="ftopic" maxlength="80"></label><label>Кратко о ситуации<textarea id="ftext" required minlength="10" maxlength="1000" rows="3"></textarea></label>
 <label class="check"><input type="checkbox" required>Согласен передать эти данные адвокату для ответа на обращение</label><button class="btn">Отправить в личный кабинет</button>
 <p id="formNote" role="status">Для отправки войдите или создайте аккаунт. Ответ адвоката появится в личном кабинете.</p></form></div></section>
@@ -87,6 +87,7 @@ const io=new IntersectionObserver(es=>es.forEach(e=>e.isIntersecting&&e.target.c
 const spy=new IntersectionObserver(es=>es.forEach(e=>e.isIntersecting&&all("nav a").forEach(a=>a.classList.toggle("on",a.hash==="#"+e.target.id))),{rootMargin:"-45% 0px -50%"});all("main>[id]").forEach(s=>spy.observe(s));
 addEventListener("scroll",()=>{$("#prog").style.transform=`scaleY(${scrollY/(document.body.scrollHeight-innerHeight)})`;const i=$("figure img");if(i&&!calm)i.style.translate=`0 ${Math.min(scrollY*.07,50)}px`},{passive:true});
 $("#copy").onclick=async e=>{try{await navigator.clipboard.writeText("+79065877777");e.target.textContent="Номер скопирован"}catch{e.target.textContent="Скопируйте: +7 906 587-77-77"}};
+fetch("/api/stats").then(r=>r.ok?r.json():Promise.reject()).then(j=>{$("#total b").textContent=j.total.toLocaleString("ru-RU");$("#total").hidden=false}).catch(()=>{});
 $("#f").onsubmit=async e=>{e.preventDefault();const v=i=>$("#"+i).value.trim(),d={name:v("fname"),contact:v("fcontact"),topic:v("ftopic")||"Другое",message:v("ftext")};
 try{const me=await(await fetch("/api/me")).json();if(!me.authenticated||me.admin){sessionStorage.setItem("pendingLead",JSON.stringify(d));location.href="/account";return}
 const r=await fetch("/api/leads",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({topic:d.topic,message:`Имя: ${d.name}\nКонтакт: ${d.contact}\n\n${d.message}`,csrf:me.csrf})}),j=await r.json();if(!r.ok)throw Error(j.error);location.href="/account"}
@@ -183,7 +184,7 @@ if(still){draw(0);addEventListener("resize",()=>draw(0))}else{
  new IntersectionObserver(([en])=>{on=en.isIntersecting;if(on&&!id)id=requestAnimationFrame(loop)}).observe(box)}
 R.domElement.addEventListener("webglcontextlost",()=>box.classList.remove("on"));
 }catch(err){box.closest(".weigh").remove();console.warn(err)}};
-</script><i id="dot" aria-hidden="true"></i>
+</script><i id="dot" aria-hidden="true"></i><script src="/notify.js"></script>
 <script>(()=>{if(!matchMedia("(pointer:fine) and (prefers-reduced-motion:no-preference)").matches)return;const d=document.getElementById("dot");let x=0,y=0,cx=0,cy=0,id=0,last=0;
 const step=t=>{const k=1-Math.pow(.8,Math.min(50,t-last)/16.7);last=t;cx+=(x-cx)*k;cy+=(y-cy)*k;d.style.transform=`translate(${cx}px,${cy}px)`;id=Math.abs(x-cx)+Math.abs(y-cy)>.2?requestAnimationFrame(step):0};
 addEventListener("pointermove",e=>{x=e.clientX;y=e.clientY;d.style.opacity=1;d.classList.toggle("big",!!e.target.closest("a,button,summary,input,textarea"));if(!id){last=performance.now();id=requestAnimationFrame(step)}});
