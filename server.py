@@ -3,7 +3,10 @@
 import os,sys,html,json,time,re,hmac,sqlite3,hashlib,secrets,getpass,threading,datetime as dt,urllib.request
 from http.server import ThreadingHTTPServer,BaseHTTPRequestHandler
 from urllib.parse import urlparse,parse_qs
-ROOT=os.path.dirname(os.path.abspath(__file__));DB=ROOT+'/data.db'
+ROOT=os.path.dirname(os.path.abspath(__file__))
+# На Railway заявки и копии лежат на постоянном диске
+DATA=os.getenv('RAILWAY_VOLUME_MOUNT_PATH') or ROOT;DB=DATA+'/data.db'
+RAILWAY=bool(os.getenv('RAILWAY_ENVIRONMENT_ID'))
 FILES={'/':'index.html','/site.js':'site.js','/admin':'admin.html','/admin.js':'admin.js','/robots.txt':'robots.txt','/sitemap.xml':'sitemap.xml'}
 SESS,HITS,LOCK={},{},threading.Lock()
 def q(sql,*a):
@@ -31,6 +34,7 @@ class H(BaseHTTPRequestHandler):
     server_version='web';sys_version=''
     def log_message(self,*a): pass
     def ip(self):
+        if RAILWAY and self.headers.get('X-Real-IP'): return self.headers['X-Real-IP'].strip()
         f=self.headers.get('X-Forwarded-For')
         return f.split(',')[-1].strip() if f and os.getenv('TRUST_PROXY') else self.client_address[0]
     def send(self,code,body,kind='application/json',cookie=None):
@@ -46,8 +50,8 @@ class H(BaseHTTPRequestHandler):
         if s and time.time()-s[1]<900: return s
     def do_GET(self):
         u=urlparse(self.path)
-        if u.path in FILES:
-            f=FILES[u.path];data=open(f'{ROOT}/public/{f}','rb').read()
+        if u.path in FILES and os.path.isfile(f'{ROOT}/{FILES[u.path]}'):
+            f=FILES[u.path];data=open(f'{ROOT}/{f}','rb').read()
             if u.path=='/':
                 q('insert into visits values(?,1) on conflict(day) do update set n=n+1',str(dt.date.today()));s=site();t=data.decode()
                 if s.get('seoTitle'): t=re.sub(r'<title>.*?</title>',lambda m:'<title>'+html.escape(s['seoTitle'])+'</title>',t,count=1)
@@ -101,9 +105,9 @@ class H(BaseHTTPRequestHandler):
             log('Ошибка сервера: '+type(e).__name__);self.send(500,{'error':'Ошибка сервера'})
 def backup():
     while True:
-        os.makedirs(ROOT+'/backups',exist_ok=True)
-        a,b=sqlite3.connect(DB),sqlite3.connect(f'{ROOT}/backups/{dt.date.today()}.db');a.backup(b);a.close();b.close()
-        for f in sorted(os.listdir(ROOT+'/backups'))[:-14]: os.remove(ROOT+'/backups/'+f)
+        os.makedirs(DATA+'/backups',exist_ok=True)
+        a,b=sqlite3.connect(DB),sqlite3.connect(f'{DATA}/backups/{dt.date.today()}.db');a.backup(b);a.close();b.close()
+        for f in sorted(os.listdir(DATA+'/backups'))[:-14]: os.remove(DATA+'/backups/'+f)
         time.sleep(86400)
 if __name__=='__main__':
     os.umask(0o077)
@@ -112,4 +116,4 @@ if __name__=='__main__':
         if not os.getenv('ADMIN_PASSWORD'): sys.exit('Задайте переменную окружения ADMIN_PASSWORD')
         set_code(os.environ['ADMIN_PASSWORD'])
     threading.Thread(target=backup,daemon=True).start()
-    ThreadingHTTPServer((os.getenv('HOST','127.0.0.1'),int(os.getenv('PORT','8000'))),H).serve_forever()
+    ThreadingHTTPServer((os.getenv('HOST','0.0.0.0' if RAILWAY else '127.0.0.1'),int(os.getenv('PORT','8000'))),H).serve_forever()
