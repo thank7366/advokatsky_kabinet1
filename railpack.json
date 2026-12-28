@@ -4,10 +4,7 @@
   "deploy": {
     "startCommand": "python server.py",
     "aptPackages": [
-      "...",
-      "clamav",
-      "clamav-freshclam",
-      "yara"
+      "..."
     ]
   }
 }
