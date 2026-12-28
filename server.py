@@ -144,6 +144,16 @@ class H(BaseHTTPRequestHandler):
                 if len(body)<1:return self.reply(400,{'error':'Введите сообщение'})
                 c.execute("INSERT INTO messages(lead_id,sender,body,created) VALUES(?,'client',?,?)",(lead,body,int(time.time())))
             return self.reply(200,{'ok':True})
+        if path=='/api/admin/seen':
+            s=self.require(True)
+            if not s:return
+            if not self.check_csrf(s,d):return
+            try:lead=int(d.get('lead_id',0))
+            except:return self.reply(400,{'error':'Некорректная заявка'})
+            with conn() as c:
+                if not c.execute('SELECT id FROM leads WHERE id=?',(lead,)).fetchone():return self.reply(404,{'error':'Заявка не найдена'})
+                c.execute("UPDATE messages SET seen=1 WHERE lead_id=? AND sender='client' AND seen=0",(lead,))
+            return self.reply(200,{'ok':True})
         if path=='/api/admin/reply':
             s=self.require(True)
             if not s:return
