@@ -57,8 +57,20 @@ function renderChat(){
   $('sendMessage').classList.remove('hidden');
 }
 function esc(s){return String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
-$('login').onsubmit=async e=>{e.preventDefault();try{const d=Object.fromEntries(new FormData(e.target));await api('/api/login',d);await enter()}catch(x){$('authError').textContent=x.message}};
-$('register').onsubmit=async e=>{e.preventDefault();try{const d=Object.fromEntries(new FormData(e.target));await api('/api/register',d);await enter()}catch(x){$('authError').textContent=x.message}};
+function rememberEmail(email,enabled){
+  try{if(enabled)localStorage.setItem('cabinet_saved_email',email);else localStorage.removeItem('cabinet_saved_email')}catch(e){}
+}
+try{const saved=localStorage.getItem('cabinet_saved_email');if(saved){$('loginEmail').value=saved;$('registerEmail').value=saved}}catch(e){}
+$('login').onsubmit=async e=>{e.preventDefault();try{
+ const d=Object.fromEntries(new FormData(e.target));d.remember=$('loginRemember').checked;
+ rememberEmail(d.email,$('rememberEmail').checked);
+ await api('/api/login',d);await enter()
+}catch(x){$('authError').textContent=x.message}};
+$('register').onsubmit=async e=>{e.preventDefault();try{
+ const d=Object.fromEntries(new FormData(e.target));d.remember=$('registerRemember').checked;
+ rememberEmail(d.email,$('rememberRegisterEmail').checked);
+ await api('/api/register',d);await enter()
+}catch(x){$('authError').textContent=x.message}};
 $('newLead').onsubmit=async e=>{e.preventDefault();try{const d=Object.fromEntries(new FormData(e.target));await api('/api/leads',{...d,csrf});e.target.reset();$('leadNotice').textContent='Заявка отправлена.';await refresh(false)}catch(x){$('leadNotice').textContent=x.message}};
 $('sendMessage').onsubmit=async e=>{e.preventDefault();try{
  const d=Object.fromEntries(new FormData(e.target));const file=$('messageFile').files[0];let attachment=null;
