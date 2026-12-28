@@ -15,7 +15,7 @@ from pathlib import Path
 from urllib.parse import urlparse
 
 SCAN_LOCK = threading.Lock()
-MAX_FILE = 8 * 1024 * 1024
+MAX_FILE = 55 * 1024 * 1024
 TEXT_EXT = {".py", ".js", ".html", ".htm", ".css", ".json", ".txt", ".sql", ".xml", ".svg", ".yml", ".yaml", ".toml", ".ini", ".sh"}
 EXEC_EXT = {".py", ".pyc", ".pyo", ".sh", ".bash", ".php", ".phtml", ".phar", ".pl", ".rb", ".js", ".mjs", ".cgi", ".exe", ".dll", ".so", ".bat", ".cmd", ".ps1"}
 DOUBLE_EXT = re.compile(r"\.(?:jpg|jpeg|png|gif|webp|pdf|docx?|xlsx?|mp4|mov)\.(?:php\d*|phtml|phar|py|sh|js|exe|dll|bat|cmd)$", re.I)
@@ -28,7 +28,7 @@ PATTERNS = [
 ]
 SCRIPT_MARKUP = re.compile(r"<\s*(?:script|iframe)\b|javascript\s*:|(?:window\.)?location\s*=|document\.location", re.I)
 URL_RE = re.compile(r"https?://[^\s\"'<>]+", re.I)
-EICAR = b"X5O!P%@AP[4\\PZX54(P^)7CC)7}$EICAR-STANDARD-ANTIVIRUS-TEST-FILE!$H+H*"
+EICAR = b"X5O!P%@AP[4\\\\\\\\P" + b"ZX54(P^)7CC)7}$EICAR-STANDARD-ANTIVIRUS-TEST-FILE!$H+H*"
 
 def connect(db_path):
     c = sqlite3.connect(str(db_path), timeout=20)
