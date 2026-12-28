@@ -57,19 +57,27 @@ class H(BaseHTTPRequestHandler):
             if part.strip().startswith('cabinet_session='): token=part.strip().split('=',1)[1]
         if not token:return None
         with LOCK:
-            s=SESSIONS.get(token)
-            if s and s['expires']>time.time(): return s
-            SEss=SESSIONS.pop(token,None)
-        return None
+            cached=SESSIONS.get(token)
+            if cached and cached['expires']>time.time():return cached
+            SESSIONS.pop(token,None)
+        with conn() as c:
+            row=c.execute('SELECT user_id,admin,csrf,expires FROM sessions WHERE token=?',(token,)).fetchone()
+        if not row or row['expires']<=int(time.time()):
+            with conn() as c:c.execute('DELETE FROM sessions WHERE token=?',(token,))
+            return None
+        data={'user_id':row['user_id'],'admin':bool(row['admin']),'csrf':row['csrf'],'expires':row['expires']}
+        with LOCK:SESSIONS[token]=data
+        return data
     def require(self,admin=False):
         s=self.session()
         if not s or (admin and not s['admin']): self.reply(401,{'error':'Требуется вход'}); return None
         return s
-    def create_session(self,user_id=None,admin=False):
-        token=secrets.token_urlsafe(36); csrf=secrets.token_urlsafe(24); data={'user_id':user_id,'admin':admin,'csrf':csrf,'expires':time.time()+86400*7}
-        with LOCK: SESSIONS[token]=data
-        secure='; Secure' if self.headers.get('X-Forwarded-Proto')=='https' else ''
-        return data, f'cabinet_session={token}; HttpOnly; SameSite=Lax; Path=/; Max-Age=604800{secure}'
+    def create_session(self,user_id=None,admin=False,remember=False):
+        token=secrets.token_urlsafe(36); csrf=secrets.token_urlsafe(24); days=30 if remember else 7; expires=int(time.time()+86400*days); data={'user_id':user_id,'admin':admin,'csrf':csrf,'expires':expires}
+        with conn() as c:c.execute('INSERT INTO sessions(token,user_id,admin,csrf,expires) VALUES(?,?,?,?,?)',(token,user_id,int(admin),csrf,expires))
+        with LOCK:SESSIONS[token]=data
+        secure='; Secure' if self.headers.get('X-Forwarded-Proto')=='https' or os.getenv('RAILWAY_ENVIRONMENT') else ''
+        return data, f'cabinet_session={token}; HttpOnly; SameSite=Lax; Path=/; Max-Age={days*86400}{secure}'
     def check_csrf(self,s,d):
         if not hmac.compare_digest(str(d.get('csrf','')),s['csrf']): self.reply(403,{'error':'Обновите страницу и повторите действие'}); return False
         return True
@@ -124,12 +132,12 @@ class H(BaseHTTPRequestHandler):
             try:
                 with conn() as c:c.execute('INSERT INTO users(name,contact,email,salt,pw,created) VALUES(?,?,?,?,?,?)',(name,contact,email,salt,digest,int(time.time()))); uid=c.execute('SELECT last_insert_rowid()').fetchone()[0]
             except sqlite3.IntegrityError:return self.reply(409,{'error':'Аккаунт с таким email уже существует.'})
-            s,cookie=self.create_session(uid);return self.reply(200,{'ok':True,'csrf':s['csrf']},cookie=cookie)
+            s,cookie=self.create_session(uid,remember=bool(d.get('remember')));return self.reply(200,{'ok':True,'csrf':s['csrf']},cookie=cookie)
         if path=='/api/login':
             email=clean(d.get('email'),190).lower();password=str(d.get('password',''))
             with conn() as c:u=c.execute('SELECT * FROM users WHERE email=?',(email,)).fetchone()
             if not u or not hmac.compare_digest(pw_hash(password,u['salt']),u['pw']):return self.reply(401,{'error':'Неверный email или пароль.'})
-            s,cookie=self.create_session(u['id']);return self.reply(200,{'ok':True,'csrf':s['csrf']},cookie=cookie)
+            s,cookie=self.create_session(u['id'],remember=bool(d.get('remember')));return self.reply(200,{'ok':True,'csrf':s['csrf']},cookie=cookie)
         if path=='/api/admin/login':
             if not ADMIN_PASSWORD:return self.reply(503,{'error':'Администраторский пароль не настроен в переменных сервера.'})
             if not hmac.compare_digest(str(d.get('password','')),ADMIN_PASSWORD):return self.reply(401,{'error':'Неверный пароль.'})
@@ -141,6 +149,7 @@ class H(BaseHTTPRequestHandler):
             for p in self.headers.get('Cookie','').split(';'):
                 if p.strip().startswith('cabinet_session='):token=p.strip().split('=',1)[1]
             with LOCK:SESSIONS.pop(token,None)
+            with conn() as c:c.execute('DELETE FROM sessions WHERE token=?',(token,))
             return self.reply(200,{'ok':True},cookie='cabinet_session=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0')
         if path=='/api/leads':
             s=self.require();
