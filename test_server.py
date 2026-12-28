@@ -20,7 +20,7 @@ class ValidationTests(unittest.TestCase):
         self.assertEqual(server.parse_positive_id(1), 1)
 
     def test_parse_positive_id_rejects_invalid_values(self):
-        for value in (None, "", "abc", "1.5", 0, -1, [], {}):
+        for value in (None, "", "abc", "1.5", 1.5, True, 0, -1, [], {}):
             with self.subTest(value=value):
                 self.assertIsNone(server.parse_positive_id(value))
 
