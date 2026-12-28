@@ -39,7 +39,9 @@ const toggle=document.createElement("button");toggle.type="button";toggle.classN
 toggle.addEventListener("click",()=>{enabled=!enabled;try{localStorage.setItem("cabinet_ui_sound",enabled?"on":"off")}catch{};toggle.textContent=enabled?"♪":"♫̸";toggle.setAttribute("aria-pressed",String(enabled));toggle.setAttribute("aria-label",enabled?"Выключить звуки кнопок":"Включить звуки кнопок");if(enabled)play("toggle")});
 document.addEventListener("DOMContentLoaded",()=>{
  document.body.append(toggle);
- document.addEventListener("pointerdown",()=>{if(enabled)unlockAudio()},{passive:true});\n document.addEventListener("touchstart",()=>{if(enabled)unlockAudio()},{passive:true,once:true});\n document.addEventListener("click",e=>{
+ document.addEventListener("pointerdown",()=>{if(enabled)unlockAudio()},{passive:true});
+ document.addEventListener("touchstart",()=>{if(enabled)unlockAudio()},{passive:true,once:true});
+ document.addEventListener("click",e=>{
   const el=e.target.closest("button,.btn,.attach-btn,a[role=button]");if(!el||el===toggle)return;
   el.classList.add("fx-ripple");
   const kind=el.matches("form button[type=submit],form button:not([type]),button[type=submit]")?"submit":el.matches("a")?"nav":el.matches("[aria-pressed]")?"toggle":"tap";
