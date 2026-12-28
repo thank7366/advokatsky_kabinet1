@@ -159,7 +159,7 @@ class H(BaseHTTPRequestHandler):
         if path.startswith('/api/'):
             cap,period=(120,60) if path=='/api/attachment' else (60,60)
             if not rate_ok('get:'+self.client_address[0]+':'+path,limit=cap,period=period):return self.reply(429,{'error':'Слишком много запросов. Попробуйте позже.'})
-        files={'/':'index.html','/account':'account.html','/admin':'admin.html','/account.html':'account.html','/admin.html':'admin.html','/client.js':'client.js','/admin.js':'admin.js'}
+        files={'/':'index.html','/account':'account.html','/admin':'admin.html','/account.html':'account.html','/admin.html':'admin.html','/client.js':'client.js','/admin.js':'admin.js','/ui-effects.js':'ui-effects.js'}
         if path in files:
             f=ROOT/files[path]
             return self.reply(200,f.read_bytes(),'text/html; charset=utf-8' if f.suffix=='.html' else 'text/javascript; charset=utf-8')
