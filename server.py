@@ -180,7 +180,7 @@ class H(BaseHTTPRequestHandler):
         if path=='/api/login':
             email=clean(d.get('email'),190).lower();password=str(d.get('credential',d.get('password','')))
             # Access keys are case-insensitive and tolerate spaces or missing group separators.
-            compact=re.sub(r'[\\s-]+','',password).upper()
+            compact=re.sub(r'[\s-]+','',password).upper()
             if re.fullmatch(r'[A-HJ-NP-Z2-9]{24}',compact):password='-'.join(compact[i:i+4] for i in range(0,24,4))
             if not rate_ok('login-email:'+hashlib.sha256(email.encode()).hexdigest(),limit=8,period=900):return self.reply(429,{'error':'Слишком много попыток для этого email. Попробуйте позже.'})
             with conn() as c:u=c.execute('SELECT * FROM users WHERE email=?',(email,)).fetchone()
