@@ -91,18 +91,30 @@ def rate_ok(key,limit=8,period=300):
 class H(BaseHTTPRequestHandler):
     server_version='CabinetServer'
     def log_message(self,format,*args):
-        # Keep access logs useful without recording request bodies, cookies or credentials.
-        LOGGER.info('%s - %s',self.client_address[0],format % args)
+        # Never log query strings: they may contain credentials accidentally pasted into URLs.
+        safe_path=urlparse(self.path).path[:200]
+        LOGGER.info('%s - %s %s',self.client_address[0],self.command or '-',safe_path)
     def reply(self,status,obj,ctype='application/json; charset=utf-8',cookie=None):
         b=obj if isinstance(obj,bytes) else json.dumps(obj,ensure_ascii=False).encode()
+        nonce=secrets.token_urlsafe(18)
+        if ctype.lower().startswith('text/html'):
+            html=b.decode('utf-8')
+            def nonce_inline_script(match):
+                attrs=match.group(1)
+                if re.search(r'\b(src|nonce)\s*=',attrs,re.I):return match.group(0)
+                return '<script'+attrs+' nonce="'+nonce+'">'
+            html=re.sub(r'<script\b([^>]*)>',nonce_inline_script,html,flags=re.I)
+            b=html.encode('utf-8')
         self.send_response(status); self.send_header('Content-Type',ctype); self.send_header('Content-Length',str(len(b)))
-        self.send_header('X-Content-Type-Options','nosniff'); self.send_header('X-Frame-Options','DENY'); self.send_header('Referrer-Policy','same-origin'); self.send_header('Permissions-Policy','camera=(), microphone=(), geolocation=()'); self.send_header('X-Permitted-Cross-Domain-Policies','none'); self.send_header('Cross-Origin-Resource-Policy','same-origin'); self.send_header('Cross-Origin-Opener-Policy','same-origin'); self.send_header('Cache-Control','no-store')
+        self.send_header('X-Content-Type-Options','nosniff'); self.send_header('X-Frame-Options','DENY'); self.send_header('Referrer-Policy','same-origin'); self.send_header('Permissions-Policy','camera=(), microphone=(), geolocation=()'); self.send_header('X-Permitted-Cross-Domain-Policies','none'); self.send_header('X-DNS-Prefetch-Control','off'); self.send_header('Cross-Origin-Resource-Policy','same-origin'); self.send_header('Cross-Origin-Opener-Policy','same-origin'); self.send_header('Cache-Control','no-store')
+        request_path=urlparse(self.path).path
+        if request_path in ('/admin','/admin.html','/account','/account.html') or request_path.startswith('/api/'):self.send_header('X-Robots-Tag','noindex, nofollow, noarchive')
         if self.headers.get('X-Forwarded-Proto')=='https' or os.getenv('RAILWAY_ENVIRONMENT'): self.send_header('Strict-Transport-Security','max-age=31536000; includeSubDomains')
-        home=urlparse(self.path).path=='/'
+        home=request_path=='/'
         styles=' https://fonts.googleapis.com' if home else ''
         scripts=' https://cdnjs.cloudflare.com https://cdn.jsdelivr.net' if home else ''
         fonts="font-src 'self' https://fonts.gstatic.com; " if home else ''
-        self.send_header('Content-Security-Policy',f"default-src 'self'; object-src 'none'; frame-src 'none'; img-src 'self' data:; media-src 'self' blob:; {fonts}style-src 'self' 'unsafe-inline'{styles}; script-src 'self' 'unsafe-inline'{scripts}; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'")
+        self.send_header('Content-Security-Policy',f"default-src 'self'; object-src 'none'; frame-src 'none'; img-src 'self' data:; media-src 'self' blob:; {fonts}style-src 'self' 'unsafe-inline'{styles}; script-src 'self' 'nonce-{nonce}'{scripts}; script-src-attr 'none'; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'")
         if cookie: self.send_header('Set-Cookie',cookie)
         self.end_headers(); self.wfile.write(b)
     def setup(self):
@@ -168,12 +180,15 @@ class H(BaseHTTPRequestHandler):
             if not s:return
             from urllib.parse import parse_qs, quote
             aid=parse_qs(urlparse(self.path).query).get('id',[''])[0]
+            if not re.fullmatch(r'[0-9a-f]{32}',aid):return self.reply(404,{'error':'Файл не найден'})
             with conn() as c:
                 row=c.execute('SELECT a.*,l.user_id FROM attachments a JOIN messages m ON m.id=a.message_id JOIN leads l ON l.id=m.lead_id WHERE a.id=?',(aid,)).fetchone()
             if not row or (not s['admin'] and row['user_id']!=s['user_id']):return self.reply(404,{'error':'Файл не найден'})
             try:data=Path(row['path']).read_bytes()
             except OSError:return self.reply(404,{'error':'Файл недоступен'})
-            self.send_response(200);self.send_header('Content-Type',row['mime']);self.send_header('Content-Length',str(len(data)));self.send_header('X-Content-Type-Options','nosniff');self.send_header('X-Frame-Options','DENY');self.send_header('Content-Security-Policy',"default-src 'none'; sandbox");self.send_header('Content-Disposition',"inline; filename*=UTF-8''"+quote(row['filename']));self.send_header('Cache-Control','private, no-store');self.end_headers();self.wfile.write(data);return
+            self.send_response(200);self.send_header('Content-Type',row['mime']);self.send_header('Content-Length',str(len(data)));self.send_header('X-Content-Type-Options','nosniff');self.send_header('X-Frame-Options','DENY');self.send_header('Referrer-Policy','no-referrer');self.send_header('Permissions-Policy','camera=(), microphone=(), geolocation=()');self.send_header('X-Permitted-Cross-Domain-Policies','none');self.send_header('Cross-Origin-Resource-Policy','same-origin');self.send_header('Content-Security-Policy',"default-src 'none'; sandbox");self.send_header('Content-Disposition',"inline; filename*=UTF-8''"+quote(row['filename']));self.send_header('Cache-Control','private, no-store')
+            if self.headers.get('X-Forwarded-Proto')=='https' or os.getenv('RAILWAY_ENVIRONMENT'):self.send_header('Strict-Transport-Security','max-age=31536000; includeSubDomains')
+            self.end_headers();self.wfile.write(data);return
         if path=='/api/me':
             s=self.session()
             if not s:return self.reply(200,{'authenticated':False})
@@ -199,14 +214,16 @@ class H(BaseHTTPRequestHandler):
         return self.reply(404,{'error':'Не найдено'})
     def do_POST(self):
         path=urlparse(self.path).path
-        try:d=self.body()
-        except Exception:return self.reply(400,{'error':'Некорректный запрос'})
         ip=self.client_address[0]
+        # Apply limits before reading/parsing request bodies to reduce cheap resource-exhaustion attacks.
+        if path.startswith('/api/') and not rate_ok('post:'+ip+':'+path,limit=180,period=60):return self.reply(429,{'error':'Слишком много запросов. Попробуйте позже.'})
         if path in ('/api/register','/api/login','/api/admin/login') and not rate_ok('auth-ip:'+ip,limit=8,period=300):return self.reply(429,{'error':'Слишком много попыток входа. Попробуйте через 5 минут.'})
         limits={'/api/leads':(5,600),'/api/messages':(15,60),'/api/access-key':(3,3600),'/api/admin/reply':(60,60),'/api/admin/seen':(120,60),'/api/logout':(20,60)}
         if path in limits:
             cap,period=limits[path]
             if not rate_ok('api:'+ip+':'+path,limit=cap,period=period):return self.reply(429,{'error':'Слишком много запросов. Попробуйте позже.'})
+        try:d=self.body()
+        except Exception:return self.reply(400,{'error':'Некорректный запрос'})
         if path=='/api/register':
             name=clean(d.get('name'),100);contact=clean(d.get('contact'),120);email=clean(d.get('email'),190).lower()
             if len(name)<2 or len(contact)<3 or not re.fullmatch(r'[^\s@]+@[^\s@]+\.[^\s@]+',email):return self.reply(400,{'error':'Проверьте имя, контакт и email.'})
