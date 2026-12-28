@@ -246,13 +246,24 @@ class H(BaseHTTPRequestHandler):
             secure='; Secure' if self.headers.get('X-Forwarded-Proto')=='https' or os.getenv('RAILWAY_ENVIRONMENT') else ''
             return self.reply(200,{'ok':True},cookie='cabinet_session=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0'+secure)
         if path=='/api/leads':
-            s=self.require();
-            if not s:return
-            if not self.check_csrf(s,d):return
+            s=self.session()
             topic=clean(d.get('topic'),100);message=clean(d.get('message'),4000)
             if not topic or len(message)<5:return self.reply(400,{'error':'Укажите тему и опишите вопрос (минимум 5 символов).'})
+            if s and not s['admin']:
+                if not self.check_csrf(s,d):return
+                user_id=s['user_id']
+            else:
+                name=clean(d.get('name'),100);contact=clean(d.get('contact'),120)
+                if len(name)<2 or len(contact)<5:return self.reply(400,{'error':'Укажите имя и контакт для ответа (минимум 5 символов).'})
+                # Anonymous requests use an inaccessible internal account to preserve existing lead relations.
+                guest_email='request-'+uuid.uuid4().hex+'@guest.invalid'
+                salt=secrets.token_bytes(16);digest=pw_hash(secrets.token_urlsafe(32),salt)
+                with conn() as c:
+                    c.execute('INSERT INTO users(name,contact,email,salt,pw,created) VALUES(?,?,?,?,?,?)',(name,contact,guest_email,salt,digest,int(time.time())))
+                    user_id=c.execute('SELECT last_insert_rowid()').fetchone()[0]
+                message='Имя: '+name+'\\nКонтакт: '+contact+'\\n\\n'+message
             with conn() as c:
-                now=int(time.time());c.execute('INSERT INTO leads(user_id,topic,message,created) VALUES(?,?,?,?)',(s['user_id'],topic,message,now));lead_id=c.execute('SELECT last_insert_rowid()').fetchone()[0]
+                now=int(time.time());c.execute('INSERT INTO leads(user_id,topic,message,created) VALUES(?,?,?,?)',(user_id,topic,message,now));lead_id=c.execute('SELECT last_insert_rowid()').fetchone()[0]
                 c.execute("INSERT INTO status_history(lead_id,old_status,new_status,changed_by,created) VALUES(?,NULL,'Новая','system',?)",(lead_id,now))
             return self.reply(200,{'ok':True,'lead_id':lead_id})
         if path=='/api/messages':
