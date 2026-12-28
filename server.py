@@ -1,8 +1,6 @@
 import os, re, json, time, hmac, hashlib, secrets, sqlite3, threading, base64, uuid, logging, ipaddress
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 from urllib.parse import urlparse
-from urllib.parse import urlencode
-from urllib.request import Request, urlopen
 from pathlib import Path
 
 ROOT=Path(__file__).resolve().parent
@@ -90,25 +88,6 @@ def rate_ok(key,limit=8,period=300):
         # Fail closed if the limiter database is unavailable.
         return False
 
-def send_new_lead_sms(lead_id,topic):
-    # Twilio credentials and the owner's destination number are configured only in Railway Variables.
-    sid=os.getenv('TWILIO_ACCOUNT_SID','').strip()
-    token=os.getenv('TWILIO_AUTH_TOKEN','').strip()
-    sender=os.getenv('TWILIO_FROM_NUMBER','').strip()
-    recipient=os.getenv('ADMIN_PHONE','').strip()
-    if not all((sid,token,sender,recipient)):
-        LOGGER.warning('SMS notification is not configured; lead %s remains saved',lead_id)
-        return
-    message='Новая заявка №%s на сайте. Тема: %s. Откройте админ-панель для подробностей.'%(lead_id,topic[:80])
-    payload=urlencode({'To':recipient,'From':sender,'Body':message}).encode()
-    request=Request('https://api.twilio.com/2010-04-01/Accounts/'+sid+'/Messages.json',data=payload,headers={'Authorization':'Basic '+base64.b64encode((sid+':'+token).encode()).decode(),'Content-Type':'application/x-www-form-urlencoded'},method='POST')
-    try:
-        with urlopen(request,timeout=8) as response:
-            if response.status<200 or response.status>=300:
-                LOGGER.warning('SMS provider returned a non-success status for lead %s',lead_id)
-    except Exception as exc:
-        # Do not log request details, phone numbers, credentials or provider response bodies.
-        LOGGER.warning('SMS notification failed for lead %s (%s)',lead_id,type(exc).__name__)
 
 class H(BaseHTTPRequestHandler):
     server_version='CabinetServer'
@@ -313,8 +292,6 @@ class H(BaseHTTPRequestHandler):
             with conn() as c:
                 now=int(time.time());c.execute('INSERT INTO leads(user_id,topic,message,created) VALUES(?,?,?,?)',(user_id,topic,message,now));lead_id=c.execute('SELECT last_insert_rowid()').fetchone()[0]
                 c.execute("INSERT INTO status_history(lead_id,old_status,new_status,changed_by,created) VALUES(?,NULL,'Новая','system',?)",(lead_id,now))
-            # Send after commit in a background thread: SMS failure never loses or delays the lead.
-            threading.Thread(target=send_new_lead_sms,args=(lead_id,topic),daemon=True).start()
             return self.reply(200,{'ok':True,'lead_id':lead_id})
         if path=='/api/messages':
             s=self.require();
