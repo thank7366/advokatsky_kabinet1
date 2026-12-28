@@ -41,9 +41,16 @@ def make_access_code():
     return '-'.join(raw[i:i+4] for i in range(0,len(raw),4))
 def clean(s,n): return str(s or '').strip()[:n]
 def parse_positive_id(value):
-    try:
-        result=int(value)
-    except (TypeError, ValueError, OverflowError):
+    if isinstance(value,bool):
+        return None
+    if isinstance(value,int):
+        result=value
+    elif isinstance(value,str) and re.fullmatch(r"[1-9][0-9]*",value.strip()):
+        try:
+            result=int(value.strip())
+        except (ValueError, OverflowError):
+            return None
+    else:
         return None
     return result if result>0 else None
 
