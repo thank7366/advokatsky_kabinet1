@@ -27,7 +27,8 @@ function render(){
  $('chat').innerHTML='';
  messages.filter(m=>m.lead_id===selected).forEach(m=>{
   const e=document.createElement('div');e.className='msg '+(m.sender==='client'?'client':'');
-  e.innerHTML=`<small>${m.sender==='admin'?'Вы':'Клиент'} · ${new Date(m.created*1000).toLocaleString()}</small><div>${esc(m.body)}</div>`;$('chat').append(e)
+  const media=m.attachment_id?(m.attachment_mime&&m.attachment_mime.startsWith('video/')?'<video controls preload="metadata" src="/api/attachment?id='+encodeURIComponent(m.attachment_id)+'"></video>':'<a target="_blank" rel="noopener" href="/api/attachment?id='+encodeURIComponent(m.attachment_id)+'"><img loading="lazy" src="/api/attachment?id='+encodeURIComponent(m.attachment_id)+'" alt="Вложение"></a><div><a target="_blank" rel="noopener" href="/api/attachment?id='+encodeURIComponent(m.attachment_id)+'">'+esc(m.attachment_name||'Открыть файл')+'</a></div>'):'';
+  e.innerHTML=`<small>${m.sender==='admin'?'Вы':'Клиент'} · ${new Date(m.created*1000).toLocaleString()}</small><div>${esc(m.body)}</div>`+media;$('chat').append(e)
  });
  $('reply').classList.remove('hidden')
 }
