@@ -1,4 +1,4 @@
-import os, re, json, time, hmac, hashlib, secrets, sqlite3, threading, base64, uuid, logging
+import os, re, json, time, hmac, hashlib, secrets, sqlite3, threading, base64, uuid, logging, ipaddress
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 from urllib.parse import urlparse
 from pathlib import Path
@@ -90,10 +90,19 @@ def rate_ok(key,limit=8,period=300):
 
 class H(BaseHTTPRequestHandler):
     server_version='CabinetServer'
+    def client_ip(self):
+        # Railway's public HTTP edge overwrites X-Real-IP with the visitor IP.
+        # Keep untrusted services out of this Railway environment: private-network
+        # callers bypass the edge and can supply their own forwarding headers.
+        if os.getenv('RAILWAY_ENVIRONMENT'):
+            candidate=self.headers.get('X-Real-IP','').strip()
+            try:return str(ipaddress.ip_address(candidate))
+            except ValueError:pass
+        return self.client_address[0]
     def log_message(self,format,*args):
-        # Never log query strings: they may contain credentials accidentally pasted into URLs.
+        # Never log query strings or visitor IPs; Railway retains edge request metadata separately.
         safe_path=urlparse(self.path).path[:200]
-        LOGGER.info('%s - %s %s',self.client_address[0],self.command or '-',safe_path)
+        LOGGER.info('%s %s',self.command or '-',safe_path)
     def reply(self,status,obj,ctype='application/json; charset=utf-8',cookie=None):
         b=obj if isinstance(obj,bytes) else json.dumps(obj,ensure_ascii=False).encode()
         nonce=secrets.token_urlsafe(18)
@@ -170,7 +179,7 @@ class H(BaseHTTPRequestHandler):
         path=urlparse(self.path).path
         if path.startswith('/api/'):
             cap,period=(120,60) if path=='/api/attachment' else (60,60)
-            if not rate_ok('get:'+self.client_address[0]+':'+path,limit=cap,period=period):return self.reply(429,{'error':'Слишком много запросов. Попробуйте позже.'})
+            if not rate_ok('get:'+self.client_ip()+':'+path,limit=cap,period=period):return self.reply(429,{'error':'Слишком много запросов. Попробуйте позже.'})
         files={'/':'index.html','/account':'account.html','/admin':'admin.html','/account.html':'account.html','/admin.html':'admin.html','/client.js':'client.js','/admin.js':'admin.js','/ui-effects.js':'ui-effects.js'}
         if path in files:
             f=ROOT/files[path]
@@ -214,7 +223,7 @@ class H(BaseHTTPRequestHandler):
         return self.reply(404,{'error':'Не найдено'})
     def do_POST(self):
         path=urlparse(self.path).path
-        ip=self.client_address[0]
+        ip=self.client_ip()
         # Apply limits before reading/parsing request bodies to reduce cheap resource-exhaustion attacks.
         if path.startswith('/api/') and not rate_ok('post:'+ip+':'+path,limit=180,period=60):return self.reply(429,{'error':'Слишком много запросов. Попробуйте позже.'})
         if path in ('/api/register','/api/login','/api/admin/login') and not rate_ok('auth-ip:'+ip,limit=8,period=300):return self.reply(429,{'error':'Слишком много попыток входа. Попробуйте через 5 минут.'})
