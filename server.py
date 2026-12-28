@@ -21,6 +21,7 @@ def conn():
 with conn() as c:
     c.executescript('''CREATE TABLE IF NOT EXISTS users(id INTEGER PRIMARY KEY, name TEXT NOT NULL, contact TEXT NOT NULL, email TEXT NOT NULL UNIQUE, salt BLOB NOT NULL, pw BLOB NOT NULL, created INTEGER NOT NULL);
     CREATE TABLE IF NOT EXISTS leads(id INTEGER PRIMARY KEY,user_id INTEGER NOT NULL REFERENCES users(id),topic TEXT NOT NULL,message TEXT NOT NULL,status TEXT NOT NULL DEFAULT 'Новая',created INTEGER NOT NULL);
+    CREATE TABLE IF NOT EXISTS status_history(id INTEGER PRIMARY KEY,lead_id INTEGER NOT NULL REFERENCES leads(id) ON DELETE CASCADE,old_status TEXT,new_status TEXT NOT NULL,changed_by TEXT NOT NULL,created INTEGER NOT NULL);
     CREATE TABLE IF NOT EXISTS messages(id INTEGER PRIMARY KEY,lead_id INTEGER NOT NULL REFERENCES leads(id),sender TEXT NOT NULL,body TEXT NOT NULL,created INTEGER NOT NULL,seen INTEGER NOT NULL DEFAULT 0);
     CREATE TABLE IF NOT EXISTS sessions(token TEXT PRIMARY KEY,user_id INTEGER,admin INTEGER NOT NULL DEFAULT 0,csrf TEXT NOT NULL,expires INTEGER NOT NULL);
     CREATE TABLE IF NOT EXISTS attachments(id TEXT PRIMARY KEY,message_id INTEGER NOT NULL REFERENCES messages(id) ON DELETE CASCADE,filename TEXT NOT NULL,mime TEXT NOT NULL,path TEXT NOT NULL,size INTEGER NOT NULL);
@@ -149,15 +150,17 @@ class H(BaseHTTPRequestHandler):
             if not s:return
             with conn() as c:
                 leads=c.execute('SELECT id,topic,message,status,created FROM leads WHERE user_id=? ORDER BY id DESC',(s['user_id'],)).fetchall()
+                history=c.execute('SELECT h.lead_id,h.old_status,h.new_status,h.changed_by,h.created FROM status_history h JOIN leads l ON l.id=h.lead_id WHERE l.user_id=? ORDER BY h.id',(s['user_id'],)).fetchall()
                 msgs=c.execute('SELECT m.id,m.lead_id,m.sender,m.body,m.created,m.seen,a.id AS attachment_id,a.filename AS attachment_name,a.mime AS attachment_mime,a.size AS attachment_size FROM messages m JOIN leads l ON l.id=m.lead_id LEFT JOIN attachments a ON a.message_id=m.id WHERE l.user_id=? ORDER BY m.id',(s['user_id'],)).fetchall()
-            return self.reply(200,{'leads':[dict(x) for x in leads],'messages':[dict(x) for x in msgs]})
+            return self.reply(200,{'leads':[dict(x) for x in leads],'messages':[dict(x) for x in msgs],'history':[dict(x) for x in history]})
         if path=='/api/admin/data':
             s=self.require(True)
             if not s:return
             with conn() as c:
                 rows=c.execute('SELECT l.id,l.topic,l.message,l.status,l.created,u.name,u.email,u.contact FROM leads l JOIN users u ON u.id=l.user_id ORDER BY l.id DESC').fetchall()
                 msgs=c.execute('SELECT m.*,a.id AS attachment_id,a.filename AS attachment_name,a.mime AS attachment_mime,a.size AS attachment_size FROM messages m LEFT JOIN attachments a ON a.message_id=m.id ORDER BY m.id').fetchall()
-            return self.reply(200,{'leads':[dict(x) for x in rows],'messages':[dict(x) for x in msgs]})
+                history=c.execute('SELECT lead_id,old_status,new_status,changed_by,created FROM status_history ORDER BY id').fetchall()
+            return self.reply(200,{'leads':[dict(x) for x in rows],'messages':[dict(x) for x in msgs],'history':[dict(x) for x in history]})
         return self.reply(404,{'error':'Не найдено'})
     def do_POST(self):
         path=urlparse(self.path).path
@@ -213,8 +216,10 @@ class H(BaseHTTPRequestHandler):
             if not self.check_csrf(s,d):return
             topic=clean(d.get('topic'),100);message=clean(d.get('message'),4000)
             if not topic or len(message)<5:return self.reply(400,{'error':'Укажите тему и опишите вопрос (минимум 5 символов).'})
-            with conn() as c:c.execute('INSERT INTO leads(user_id,topic,message,created) VALUES(?,?,?,?)',(s['user_id'],topic,message,int(time.time())))
-            return self.reply(200,{'ok':True})
+            with conn() as c:
+                now=int(time.time());c.execute('INSERT INTO leads(user_id,topic,message,created) VALUES(?,?,?,?)',(s['user_id'],topic,message,now));lead_id=c.execute('SELECT last_insert_rowid()').fetchone()[0]
+                c.execute("INSERT INTO status_history(lead_id,old_status,new_status,changed_by,created) VALUES(?,NULL,'Новая','system',?)",(lead_id,now))
+            return self.reply(200,{'ok':True,'lead_id':lead_id})
         if path=='/api/messages':
             s=self.require();
             if not s:return
@@ -266,7 +271,9 @@ class H(BaseHTTPRequestHandler):
             if not body:return self.reply(400,{'error':'Введите ответ'})
             with conn() as c:
                 if not c.execute('SELECT id FROM leads WHERE id=?',(lead,)).fetchone():return self.reply(404,{'error':'Заявка не найдена'})
-                c.execute("INSERT INTO messages(lead_id,sender,body,created) VALUES(?,'admin',?,?)",(lead,body,int(time.time())))
+                now=int(time.time());current=c.execute('SELECT status FROM leads WHERE id=?',(lead,)).fetchone()['status']
+                c.execute("INSERT INTO messages(lead_id,sender,body,created) VALUES(?,'admin',?,?)",(lead,body,now))
+                if current!=status:c.execute('INSERT INTO status_history(lead_id,old_status,new_status,changed_by,created) VALUES(?,?,?,?,?)',(lead,current,status,'admin',now))
                 c.execute('UPDATE leads SET status=? WHERE id=?',(status,lead))
             return self.reply(200,{'ok':True})
         return self.reply(404,{'error':'Не найдено'})
