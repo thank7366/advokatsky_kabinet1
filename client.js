@@ -76,6 +76,7 @@ $('register').onsubmit=async e=>{e.preventDefault();try{
 }catch(x){$('authError').textContent=x.message}};
 $('newLead').onsubmit=async e=>{e.preventDefault();try{const d=Object.fromEntries(new FormData(e.target));await api('/api/leads',{...d,csrf});e.target.reset();$('leadNotice').textContent='Заявка отправлена.';await refresh(false)}catch(x){$('leadNotice').textContent=x.message}};
 function showSelectedFile(input){const f=input.files[0];if(f){$('photoFile').value=input.id==='photoFile'?input.value:'';$('videoFile').value=input.id==='videoFile'?input.value:'';$('selectedFile').textContent=f.name+' · '+(f.size/1024/1024).toFixed(2)+' МБ'}else $('selectedFile').textContent='Файл не выбран'}
+$('photoComingSoon').onclick=()=>{$('chatNotice').textContent='Данная функция разрабатывается и в скором времени будет реализована.'};
 $('photoFile').onchange=()=>showSelectedFile($('photoFile'));
 $('videoFile').onchange=()=>showSelectedFile($('videoFile'));
 $('sendMessage').onsubmit=async e=>{e.preventDefault();try{
