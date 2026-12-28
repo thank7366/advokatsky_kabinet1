@@ -6,7 +6,7 @@ css.textContent=`
 :where(button,.btn,.attach-btn,a[role=button]){transition:transform .18s ease,filter .18s ease,box-shadow .18s ease,border-color .18s ease}
 @media (hover:hover) and (prefers-reduced-motion:no-preference){:where(button,.btn,.attach-btn,a[role=button]):hover{transform:translateY(-2px);filter:brightness(1.12)}}
 :where(button,.btn,.attach-btn,a[role=button]):active{transform:translateY(1px) scale(.985)}
-.fx-ripple{position:relative;overflow:hidden;isolation:isolate}
+.fx-ripple{position:relative;overflow:hidden;isolation:isolate}\n.fx-observe{opacity:0;transform:translateY(12px);transition:opacity .45s ease,transform .45s ease}.fx-observe.fx-visible{opacity:1;transform:none}
 .fx-ripple-wave{position:absolute;border-radius:50%;pointer-events:none;background:currentColor;opacity:.16;transform:scale(0);animation:fx-ripple .55s ease-out forwards;z-index:0}
 @keyframes fx-ripple{to{transform:scale(1);opacity:0}}
 .fx-sound-toggle{position:fixed;z-index:9999;right:16px;bottom:16px;width:42px;height:42px;border-radius:50%;border:1px solid #b9c2cc66;background:#111418eF;color:#eef2f6;box-shadow:0 8px 26px #0005;backdrop-filter:blur(12px);font:500 17px/1 system-ui;cursor:pointer}
@@ -35,18 +35,17 @@ const toggle=document.createElement("button");toggle.type="button";toggle.classN
 toggle.addEventListener("click",()=>{enabled=!enabled;try{localStorage.setItem("cabinet_ui_sound",enabled?"on":"off")}catch{};toggle.textContent=enabled?"♪":"♫̸";toggle.setAttribute("aria-pressed",String(enabled));toggle.setAttribute("aria-label",enabled?"Выключить звуки кнопок":"Включить звуки кнопок");if(enabled)play("toggle")});
 document.addEventListener("DOMContentLoaded",()=>{
  document.body.append(toggle);
- document.querySelectorAll("button,.btn,.attach-btn,a[role=button]").forEach(el=>{
+ document.addEventListener("click",e=>{
+  const el=e.target.closest("button,.btn,.attach-btn,a[role=button]");if(!el)return;
   el.classList.add("fx-ripple");
-  el.addEventListener("click",e=>{
-   const kind=el.matches("form button[type=submit],form button:not([type]),button[type=submit]")?"submit":(el.closest("nav,header")||el.matches("a"))?"nav":el.matches("[aria-pressed],input[type=checkbox]")?"toggle":"tap";
-   play(kind);
-   if(reduce)return;
-   const r=el.getBoundingClientRect(),size=Math.max(r.width,r.height)*1.5;
-   const wave=document.createElement("i");wave.className="fx-ripple-wave";wave.style.width=wave.style.height=size+"px";
-   wave.style.left=(e.clientX-r.left-size/2)+"px";wave.style.top=(e.clientY-r.top-size/2)+"px";
-   el.append(wave);wave.addEventListener("animationend",()=>wave.remove(),{once:true});
-  },{passive:true});
- });
+  const kind=el.matches("form button[type=submit],form button:not([type]),button[type=submit]")?"submit":el.matches("a")?"nav":el.matches("[aria-pressed]")?"toggle":"tap";
+  play(kind);
+  if(reduce)return;
+  const r=el.getBoundingClientRect(),size=Math.max(r.width,r.height)*1.5;
+  const wave=document.createElement("i");wave.className="fx-ripple-wave";wave.style.width=wave.style.height=size+"px";
+  wave.style.left=(e.clientX-r.left-size/2)+"px";wave.style.top=(e.clientY-r.top-size/2)+"px";
+  el.append(wave);wave.addEventListener("animationend",()=>wave.remove(),{once:true});
+ },{passive:true});
  const imgs=[...document.images];const prep=()=>imgs.forEach(img=>{if(!img.hasAttribute("loading"))img.loading="lazy";img.decoding="async"});
  if("requestIdleCallback"in window)requestIdleCallback(prep,{timeout:1200});else setTimeout(prep,250);
  if(!reduce&&"IntersectionObserver"in window){
