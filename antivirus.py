@@ -237,10 +237,14 @@ def action(db_path, finding_id, action_name, quarantine_dir, actor):
             c.execute("INSERT INTO av_actions(finding_id,action,actor,detail,created) VALUES(?,?,?,?,?)", (finding_id,action_name,actor,"Отмечено как ложное срабатывание",now))
         elif action_name == "quarantine":
             roots = [Path(os.getenv("PROJECT_ROOT", Path(__file__).resolve().parent)).resolve(), Path(os.getenv("DATA_DIR", "/data" if os.getenv("RAILWAY_ENVIRONMENT") else str(Path(__file__).resolve().parent/"data"))).resolve()]
-            target = safe_resolve(finding["file_path"], roots) if Path(finding["file_path"]).is_absolute() else None
-            if target is None:
-                root = roots[0]
-                target = safe_resolve(str(root / finding["file_path"]), roots)
+            raw_path = finding["file_path"]
+            if Path(raw_path).is_absolute():
+                target = safe_resolve(raw_path, roots)
+            elif raw_path.startswith("uploads/"):
+                upload_root = roots[1] / "uploads"
+                target = safe_resolve(str(upload_root / raw_path[len("uploads/"):]), [upload_root])
+            else:
+                target = safe_resolve(str(roots[0] / raw_path), [roots[0]])
             if not target.is_file() or target == Path(quarantine_dir).resolve() or Path(quarantine_dir).resolve() in target.parents:
                 raise ValueError("Недопустимый файл для карантина")
             qdir = Path(quarantine_dir).resolve()
