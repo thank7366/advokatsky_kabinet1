@@ -1,4 +1,4 @@
-import os, re, json, time, hmac, hashlib, secrets, sqlite3, threading
+import os, re, json, time, hmac, hashlib, secrets, sqlite3, threading, base64, uuid
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 from urllib.parse import urlparse
 from pathlib import Path
@@ -7,6 +7,10 @@ ROOT=Path(__file__).resolve().parent
 DATA=Path(os.getenv('DATA_DIR','/data' if os.getenv('RAILWAY_ENVIRONMENT') else str(ROOT/'data')))
 DATA.mkdir(parents=True,exist_ok=True)
 DB=DATA/'cabinet.sqlite3'
+UPLOADS=DATA/'uploads'
+UPLOADS.mkdir(parents=True,exist_ok=True)
+MAX_UPLOAD=20*1024*1024
+ALLOWED_MEDIA={'image/jpeg':'.jpg','image/png':'.png','image/gif':'.gif','image/webp':'.webp','image/heic':'.heic','video/mp4':'.mp4','video/webm':'.webm','video/quicktime':'.mov'}
 ADMIN_PASSWORD=os.getenv('ADMIN_PASSWORD','')
 if os.getenv('RAILWAY_ENVIRONMENT') and len(ADMIN_PASSWORD)<12:
     raise SystemExit('Set ADMIN_PASSWORD in Railway Variables (at least 12 characters).')
@@ -18,7 +22,8 @@ with conn() as c:
     c.executescript('''CREATE TABLE IF NOT EXISTS users(id INTEGER PRIMARY KEY, name TEXT NOT NULL, contact TEXT NOT NULL, email TEXT NOT NULL UNIQUE, salt BLOB NOT NULL, pw BLOB NOT NULL, created INTEGER NOT NULL);
     CREATE TABLE IF NOT EXISTS leads(id INTEGER PRIMARY KEY,user_id INTEGER NOT NULL REFERENCES users(id),topic TEXT NOT NULL,message TEXT NOT NULL,status TEXT NOT NULL DEFAULT 'Новая',created INTEGER NOT NULL);
     CREATE TABLE IF NOT EXISTS messages(id INTEGER PRIMARY KEY,lead_id INTEGER NOT NULL REFERENCES leads(id),sender TEXT NOT NULL,body TEXT NOT NULL,created INTEGER NOT NULL,seen INTEGER NOT NULL DEFAULT 0);
-    CREATE TABLE IF NOT EXISTS sessions(token TEXT PRIMARY KEY,user_id INTEGER,admin INTEGER NOT NULL DEFAULT 0,csrf TEXT NOT NULL,expires INTEGER NOT NULL);''')
+    CREATE TABLE IF NOT EXISTS sessions(token TEXT PRIMARY KEY,user_id INTEGER,admin INTEGER NOT NULL DEFAULT 0,csrf TEXT NOT NULL,expires INTEGER NOT NULL);
+    CREATE TABLE IF NOT EXISTS attachments(id TEXT PRIMARY KEY,message_id INTEGER NOT NULL REFERENCES messages(id) ON DELETE CASCADE,filename TEXT NOT NULL,mime TEXT NOT NULL,path TEXT NOT NULL,size INTEGER NOT NULL);''')
 
 def pw_hash(password,salt): return hashlib.scrypt(password.encode(),salt=salt,n=2**14,r=8,p=1,dklen=32)
 def clean(s,n): return str(s or '').strip()[:n]
@@ -43,7 +48,7 @@ class H(BaseHTTPRequestHandler):
         self.end_headers(); self.wfile.write(b)
     def body(self):
         n=int(self.headers.get('Content-Length','0'))
-        if n>20000: raise ValueError('Слишком большой запрос')
+        if n>29*1024*1024: raise ValueError('Запрос слишком большой')
         return json.loads(self.rfile.read(n) or b'{}')
     def session(self):
         token=''
@@ -73,6 +78,17 @@ class H(BaseHTTPRequestHandler):
         if path in files:
             f=ROOT/files[path]
             return self.reply(200,f.read_bytes(),'text/html; charset=utf-8' if f.suffix=='.html' else 'text/javascript; charset=utf-8')
+        if path=='/api/attachment':
+            s=self.require()
+            if not s:return
+            from urllib.parse import parse_qs, quote
+            aid=parse_qs(urlparse(self.path).query).get('id',[''])[0]
+            with conn() as c:
+                row=c.execute('SELECT a.*,l.user_id FROM attachments a JOIN messages m ON m.id=a.message_id JOIN leads l ON l.id=m.lead_id WHERE a.id=?',(aid,)).fetchone()
+            if not row or (not s['admin'] and row['user_id']!=s['user_id']):return self.reply(404,{'error':'Файл не найден'})
+            try:data=Path(row['path']).read_bytes()
+            except OSError:return self.reply(404,{'error':'Файл недоступен'})
+            self.send_response(200);self.send_header('Content-Type',row['mime']);self.send_header('Content-Length',str(len(data)));self.send_header('X-Content-Type-Options','nosniff');self.send_header('Content-Disposition',"inline; filename*=UTF-8''"+quote(row['filename']));self.send_header('Cache-Control','private, no-store');self.end_headers();self.wfile.write(data);return
         if path=='/api/me':
             s=self.session()
             if not s:return self.reply(200,{'authenticated':False})
@@ -84,14 +100,14 @@ class H(BaseHTTPRequestHandler):
             if not s:return
             with conn() as c:
                 leads=c.execute('SELECT id,topic,message,status,created FROM leads WHERE user_id=? ORDER BY id DESC',(s['user_id'],)).fetchall()
-                msgs=c.execute('SELECT m.id,m.lead_id,m.sender,m.body,m.created,m.seen FROM messages m JOIN leads l ON l.id=m.lead_id WHERE l.user_id=? ORDER BY m.id',(s['user_id'],)).fetchall()
+                msgs=c.execute('SELECT m.id,m.lead_id,m.sender,m.body,m.created,m.seen,a.id AS attachment_id,a.filename AS attachment_name,a.mime AS attachment_mime,a.size AS attachment_size FROM messages m JOIN leads l ON l.id=m.lead_id LEFT JOIN attachments a ON a.message_id=m.id WHERE l.user_id=? ORDER BY m.id',(s['user_id'],)).fetchall()
             return self.reply(200,{'leads':[dict(x) for x in leads],'messages':[dict(x) for x in msgs]})
         if path=='/api/admin/data':
             s=self.require(True)
             if not s:return
             with conn() as c:
                 rows=c.execute('SELECT l.id,l.topic,l.message,l.status,l.created,u.name,u.email,u.contact FROM leads l JOIN users u ON u.id=l.user_id ORDER BY l.id DESC').fetchall()
-                msgs=c.execute('SELECT * FROM messages ORDER BY id').fetchall()
+                msgs=c.execute('SELECT m.*,a.id AS attachment_id,a.filename AS attachment_name,a.mime AS attachment_mime,a.size AS attachment_size FROM messages m LEFT JOIN attachments a ON a.message_id=m.id ORDER BY m.id').fetchall()
             return self.reply(200,{'leads':[dict(x) for x in rows],'messages':[dict(x) for x in msgs]})
         return self.reply(404,{'error':'Не найдено'})
     def do_POST(self):
@@ -137,12 +153,31 @@ class H(BaseHTTPRequestHandler):
             s=self.require();
             if not s:return
             if not self.check_csrf(s,d):return
-            body=clean(d.get('body'),4000);lead=int(d.get('lead_id',0))
+            body=clean(d.get('body'),4000);lead=int(d.get('lead_id',0));upload=d.get('attachment')
+            if not body and not upload:return self.reply(400,{'error':'Напишите сообщение или прикрепите файл'})
+            file_data=None;filename='';mime=''
+            if upload:
+                try:
+                    mime=str(upload.get('mime','')).lower();filename=clean(upload.get('name'),'180');raw=str(upload.get('data',''))
+                    if mime not in ALLOWED_MEDIA or not filename or not raw.startswith('data:'+mime+';base64,'):return self.reply(400,{'error':'Поддерживаются только фото и видео'})
+                    encoded=raw.split(',',1)[1]
+                    if len(encoded)>((MAX_UPLOAD+2)//3)*4+8:return self.reply(413,{'error':'Файл больше 20 МБ'})
+                    file_data=base64.b64decode(encoded,validate=True)
+                    if len(file_data)>MAX_UPLOAD:return self.reply(413,{'error':'Файл больше 20 МБ'})
+                    if mime=='image/jpeg' and not file_data.startswith(b'\xff\xd8\xff'):raise ValueError()
+                    if mime=='image/png' and not file_data.startswith(b'\x89PNG\r\n\x1a\n'):raise ValueError()
+                    if mime=='image/gif' and not file_data.startswith((b'GIF87a',b'GIF89a')):raise ValueError()
+                    if mime=='image/webp' and not (file_data.startswith(b'RIFF') and file_data[8:12]==b'WEBP'):raise ValueError()
+                    if mime=='video/mp4' and b'ftyp' not in file_data[:16]:raise ValueError()
+                except Exception:return self.reply(400,{'error':'Не удалось прочитать файл. Выберите фото или видео до 20 МБ.'})
             with conn() as c:
                 own=c.execute('SELECT id FROM leads WHERE id=? AND user_id=?',(lead,s['user_id'])).fetchone()
                 if not own:return self.reply(404,{'error':'Заявка не найдена'})
-                if len(body)<1:return self.reply(400,{'error':'Введите сообщение'})
                 c.execute("INSERT INTO messages(lead_id,sender,body,created) VALUES(?,'client',?,?)",(lead,body,int(time.time())))
+                mid=c.execute('SELECT last_insert_rowid()').fetchone()[0]
+                if file_data is not None:
+                    aid=uuid.uuid4().hex;stored=UPLOADS/(aid+ALLOWED_MEDIA[mime]);stored.write_bytes(file_data)
+                    c.execute('INSERT INTO attachments(id,message_id,filename,mime,path,size) VALUES(?,?,?,?,?,?)',(aid,mid,filename,mime,str(stored),len(file_data)))
             return self.reply(200,{'ok':True})
         if path=='/api/admin/seen':
             s=self.require(True)
