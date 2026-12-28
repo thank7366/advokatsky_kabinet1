@@ -206,8 +206,8 @@ class H(BaseHTTPRequestHandler):
                 runs=[dict(x) for x in c.execute('SELECT id,mode,status,progress,total,findings,started,finished,engine FROM av_runs ORDER BY started DESC LIMIT 20')]
                 findings=[dict(x) for x in c.execute("SELECT id,run_id,file_path,reason,severity,snippet,status,created FROM av_findings WHERE status!='false_positive' ORDER BY created DESC LIMIT 150")]
                 counts={x['severity']:x['n'] for x in c.execute("SELECT severity,COUNT(*) n FROM av_findings WHERE status='open' GROUP BY severity")}
-            settings={x['key']:x['value'] for x in c.execute("SELECT key,value FROM av_settings WHERE key IN ('schedule_hours','next_run')")}
-            return self.reply(200,{'runs':runs,'findings':findings,'counts':counts,'settings':settings,'alert_email_configured':bool(os.getenv('AV_ALERT_EMAIL') and os.getenv('SMTP_HOST')),'engines':{'clamav':bool(shutil.which('clamscan')),'yara':bool(shutil.which('yara') and (ROOT/'security'/'rules.yar').is_file()),'pip_audit':bool(shutil.which('pip-audit'))}})
+            settings={x['key']:x['value'] for x in c.execute("SELECT key,value FROM av_settings WHERE key IN ('schedule_hours','next_run','alert_email')")}
+            return self.reply(200,{'runs':runs,'findings':findings,'counts':counts,'settings':settings,'alert_email_configured':bool(settings.get('alert_email') and os.getenv('SMTP_HOST')),'engines':{'clamav':bool(shutil.which('clamscan')),'yara':bool(shutil.which('yara') and (ROOT/'security'/'rules.yar').is_file()),'pip_audit':bool(shutil.which('pip-audit'))}})
         return self.reply(404,{'error':'Не найдено'})
     def do_POST(self):
         path=urlparse(self.path).path
@@ -372,7 +372,7 @@ class H(BaseHTTPRequestHandler):
             except (TypeError,ValueError):return self.reply(400,{'error':'Некорректный интервал'})
             if hours not in (0,6,12,24,48,168):return self.reply(400,{'error':'Выберите интервал из списка'})
             email=clean(d.get('email'),'190').lower()
-            if email and not re.fullmatch(r'[^\\s@]+@[^\\s@]+\\.[^\\s@]+',email):return self.reply(400,{'error':'Некорректный email'})
+            if email and not re.fullmatch(r'[^\s@]+@[^\s@]+\.[^\s@]+',email):return self.reply(400,{'error':'Некорректный email'})
             with av.connect(DB) as c:
                 c.execute("INSERT OR REPLACE INTO av_settings(key,value) VALUES('schedule_hours',?)",(str(hours),))
                 c.execute("INSERT OR REPLACE INTO av_settings(key,value) VALUES('next_run',?)",(str(int(time.time()+hours*3600) if hours else 0),))
