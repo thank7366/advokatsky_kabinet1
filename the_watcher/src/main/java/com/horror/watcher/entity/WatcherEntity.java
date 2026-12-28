@@ -83,7 +83,7 @@ public class WatcherEntity extends PathfinderMob {
         }
 
         if (ageTicks % 100 == 0 && distanceToSqr(target) < 400.0D) {
-            level().playSound(null, blockPosition(), SoundEvents.AMBIENT_CAVE,
+            level().playSound(null, blockPosition(), SoundEvents.AMBIENT_CAVE.value(),
                     SoundSource.HOSTILE, 0.35F, 0.75F + random.nextFloat() * 0.2F);
         }
 
