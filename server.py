@@ -371,7 +371,7 @@ class H(BaseHTTPRequestHandler):
             try:hours=int(d.get('interval_hours',0))
             except (TypeError,ValueError):return self.reply(400,{'error':'Некорректный интервал'})
             if hours not in (0,6,12,24,48,168):return self.reply(400,{'error':'Выберите интервал из списка'})
-            email=clean(d.get('email'),'190').lower()
+            email=clean(d.get('email'),190).lower()
             if email and not re.fullmatch(r'[^\s@]+@[^\s@]+\.[^\s@]+',email):return self.reply(400,{'error':'Некорректный email'})
             with av.connect(DB) as c:
                 c.execute("INSERT OR REPLACE INTO av_settings(key,value) VALUES('schedule_hours',?)",(str(hours),))
