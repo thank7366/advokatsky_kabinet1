@@ -1,4 +1,4 @@
-let csrf='',leads=[],messages=[],selected=0,onlyUnread=false,loading=false,lastLoadedAt=null;
+let csrf='',leads=[],messages=[],history=[],selected=0,onlyUnread=false,loading=false,lastLoadedAt=null;
 const $=id=>document.getElementById(id);
 async function api(url,data){
  const r=await fetch(url,{method:data?'POST':'GET',headers:data?{'Content-Type':'application/json'}:{},body:data?JSON.stringify(data):undefined});
@@ -32,6 +32,8 @@ function render(){
  $('title').textContent='Заявка №'+l.id+' · '+l.name;
  $('details').innerHTML='<div class="detail-grid"><div class="detail"><span>EMAIL</span><b>'+esc(l.email)+'</b></div><div class="detail"><span>КОНТАКТ</span><b>'+esc(l.contact)+'</b></div><div class="detail"><span>ТЕМА</span><b>'+esc(l.topic)+'</b></div><div class="detail"><span>СТАТУС</span><b>'+esc(l.status)+'</b></div></div><div class="detail" style="margin-top:8px"><span>ПЕРВОНАЧАЛЬНОЕ ОБРАЩЕНИЕ</span>'+esc(l.message)+'</div>';
  $('chat').innerHTML='';
+ const events=history.filter(h=>h.lead_id===selected);
+ const timeline=document.createElement('div');timeline.className='status-timeline';timeline.innerHTML='<b>История статуса</b>'+(events.length?events.map(h=>'<div class="status-event"><span>'+esc(h.old_status||'Создана')+' → '+esc(h.new_status)+'</span><small>'+new Date(h.created*1000).toLocaleString('ru-RU')+'</small></div>').join(''):'<small>Изменений пока нет.</small>');$('chat').append(timeline);
  const thread=messages.filter(m=>m.lead_id===selected);
  if(!thread.length)$('chat').innerHTML='<div class="empty">Сообщений пока нет.</div>';
  thread.forEach(m=>{
@@ -43,7 +45,7 @@ function render(){
 }
 async function load(silent=false){
  if(loading)return;loading=true;$('refresh').disabled=true;
- try{const d=await api('/api/admin/data');leads=d.leads||[];messages=d.messages||[];render();lastLoadedAt=new Date();$('updated').textContent='Обновлено: '+lastLoadedAt.toLocaleTimeString('ru-RU');updateSettings(true)}
+ try{const d=await api('/api/admin/data');leads=d.leads||[];messages=d.messages||[];history=d.history||[];render();lastLoadedAt=new Date();$('updated').textContent='Обновлено: '+lastLoadedAt.toLocaleTimeString('ru-RU');updateSettings(true)}
  catch(e){updateSettings(false,e.message);if(!silent)$('notice').textContent=e.message}
  finally{loading=false;$('refresh').disabled=false}
 }
