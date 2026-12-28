@@ -9,7 +9,7 @@ DATA.mkdir(parents=True,exist_ok=True)
 DB=DATA/'cabinet.sqlite3'
 UPLOADS=DATA/'uploads'
 UPLOADS.mkdir(parents=True,exist_ok=True)
-MAX_UPLOAD=20*1024*1024
+MAX_UPLOAD=50*1024*1024
 ALLOWED_MEDIA={'image/jpeg':'.jpg','image/png':'.png','image/gif':'.gif','image/webp':'.webp','image/heic':'.heic','video/mp4':'.mp4','video/webm':'.webm','video/quicktime':'.mov'}
 ADMIN_PASSWORD=os.getenv('ADMIN_PASSWORD','')
 if os.getenv('RAILWAY_ENVIRONMENT') and len(ADMIN_PASSWORD)<12:
@@ -77,7 +77,7 @@ class H(BaseHTTPRequestHandler):
         raw_length=self.headers.get('Content-Length','0')
         if not raw_length.isdigit(): raise ValueError('Некорректный размер запроса')
         n=int(raw_length)
-        limit=29*1024*1024 if urlparse(self.path).path=='/api/messages' else 20000
+        limit=72*1024*1024 if urlparse(self.path).path=='/api/messages' else 20000
         if n>limit: raise ValueError('Запрос слишком большой')
         if n and 'application/json' not in self.headers.get('Content-Type','').lower(): raise ValueError('Ожидался JSON')
         data=json.loads(self.rfile.read(n) or b'{}')
@@ -224,15 +224,15 @@ class H(BaseHTTPRequestHandler):
                     mime=str(upload.get('mime','')).lower();filename=clean(upload.get('name'),'180');raw=str(upload.get('data',''))
                     if mime not in ALLOWED_MEDIA or not filename or not raw.startswith('data:'+mime+';base64,'):return self.reply(400,{'error':'Поддерживаются только фото и видео'})
                     encoded=raw.split(',',1)[1]
-                    if len(encoded)>((MAX_UPLOAD+2)//3)*4+8:return self.reply(413,{'error':'Файл больше 20 МБ'})
+                    if len(encoded)>((MAX_UPLOAD+2)//3)*4+8:return self.reply(413,{'error':'Файл больше 50 МБ'})
                     file_data=base64.b64decode(encoded,validate=True)
-                    if len(file_data)>MAX_UPLOAD:return self.reply(413,{'error':'Файл больше 20 МБ'})
+                    if len(file_data)>MAX_UPLOAD:return self.reply(413,{'error':'Файл больше 50 МБ'})
                     if mime=='image/jpeg' and not file_data.startswith(b'\xff\xd8\xff'):raise ValueError()
                     if mime=='image/png' and not file_data.startswith(b'\x89PNG\r\n\x1a\n'):raise ValueError()
                     if mime=='image/gif' and not file_data.startswith((b'GIF87a',b'GIF89a')):raise ValueError()
                     if mime=='image/webp' and not (file_data.startswith(b'RIFF') and file_data[8:12]==b'WEBP'):raise ValueError()
                     if mime=='video/mp4' and b'ftyp' not in file_data[:16]:raise ValueError()
-                except Exception:return self.reply(400,{'error':'Не удалось прочитать файл. Выберите фото или видео до 20 МБ.'})
+                except Exception:return self.reply(400,{'error':'Файл повреждён, имеет неподдерживаемый формат или не прошёл проверку. Попробуйте JPG, PNG, GIF, WEBP, HEIC, MP4, WEBM или MOV до 50 МБ.'})
             with conn() as c:
                 own=c.execute('SELECT id FROM leads WHERE id=? AND user_id=?',(lead,s['user_id'])).fetchone()
                 if not own:return self.reply(404,{'error':'Заявка не найдена'})
