@@ -48,7 +48,8 @@ class H(BaseHTTPRequestHandler):
         self.end_headers(); self.wfile.write(b)
     def body(self):
         n=int(self.headers.get('Content-Length','0'))
-        if n>29*1024*1024: raise ValueError('Запрос слишком большой')
+        limit=29*1024*1024 if urlparse(self.path).path=='/api/messages' else 20000
+        if n>limit: raise ValueError('Запрос слишком большой')
         return json.loads(self.rfile.read(n) or b'{}')
     def session(self):
         token=''
