@@ -1,4 +1,4 @@
-import os, re, json, time, hmac, hashlib, secrets, sqlite3, threading, base64, uuid
+import os, re, json, time, hmac, hashlib, secrets, sqlite3, threading, base64, uuid, logging
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 from urllib.parse import urlparse
 from pathlib import Path
@@ -15,9 +15,16 @@ ADMIN_PASSWORD=os.getenv('ADMIN_PASSWORD','')
 if os.getenv('RAILWAY_ENVIRONMENT') and len(ADMIN_PASSWORD)<12:
     raise SystemExit('Set ADMIN_PASSWORD in Railway Variables (at least 12 characters).')
 SESSIONS={}; LOCK=threading.RLock(); RATE_CLEAN_AT=0
+LOGGER=logging.getLogger('cabinet')
+if not LOGGER.handlers:
+    handler=logging.StreamHandler()
+    handler.setFormatter(logging.Formatter('%(asctime)s %(levelname)s %(message)s'))
+    LOGGER.addHandler(handler)
+LOGGER.setLevel(logging.INFO if os.getenv('RAILWAY_ENVIRONMENT') else logging.WARNING)
+LOGGER.propagate=False
 
 def conn():
-    c=sqlite3.connect(DB,timeout=20); c.row_factory=sqlite3.Row; c.execute('PRAGMA foreign_keys=ON'); return c
+    c=sqlite3.connect(DB,timeout=20); c.row_factory=sqlite3.Row; c.execute('PRAGMA foreign_keys=ON'); c.execute('PRAGMA busy_timeout=20000'); return c
 with conn() as c:
     c.executescript('''CREATE TABLE IF NOT EXISTS users(id INTEGER PRIMARY KEY, name TEXT NOT NULL, contact TEXT NOT NULL, email TEXT NOT NULL UNIQUE, salt BLOB NOT NULL, pw BLOB NOT NULL, created INTEGER NOT NULL);
     CREATE TABLE IF NOT EXISTS leads(id INTEGER PRIMARY KEY,user_id INTEGER NOT NULL REFERENCES users(id),topic TEXT NOT NULL,message TEXT NOT NULL,status TEXT NOT NULL DEFAULT 'Новая',created INTEGER NOT NULL);
@@ -33,6 +40,13 @@ def make_access_code():
     raw=''.join(secrets.choice(alphabet) for _ in range(24))
     return '-'.join(raw[i:i+4] for i in range(0,len(raw),4))
 def clean(s,n): return str(s or '').strip()[:n]
+def parse_positive_id(value):
+    try:
+        result=int(value)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    return result if result>0 else None
+
 def rate_ok(key,limit=8,period=300):
     # Persist counters in SQLite so limits survive restarts and are shared by workers using the same volume.
     global RATE_CLEAN_AT
@@ -57,7 +71,9 @@ def rate_ok(key,limit=8,period=300):
 
 class H(BaseHTTPRequestHandler):
     server_version='CabinetServer'
-    def log_message(self,*a): pass
+    def log_message(self,format,*args):
+        # Keep access logs useful without recording request bodies, cookies or credentials.
+        LOGGER.info('%s - %s',self.client_address[0],format % args)
     def reply(self,status,obj,ctype='application/json; charset=utf-8',cookie=None):
         b=obj if isinstance(obj,bytes) else json.dumps(obj,ensure_ascii=False).encode()
         self.send_response(status); self.send_header('Content-Type',ctype); self.send_header('Content-Length',str(len(b)))
@@ -224,7 +240,9 @@ class H(BaseHTTPRequestHandler):
             s=self.require();
             if not s:return
             if not self.check_csrf(s,d):return
-            body=clean(d.get('body'),4000);lead=int(d.get('lead_id',0));upload=d.get('attachment')
+            body=clean(d.get('body'),4000);lead=parse_positive_id(d.get('lead_id'));upload=d.get('attachment')
+            if lead is None:return self.reply(400,{'error':'Некорректная заявка'})
+            if upload is not None and not isinstance(upload,dict):return self.reply(400,{'error':'Некорректный файл'})
             if not body and not upload:return self.reply(400,{'error':'Напишите сообщение или прикрепите файл'})
             file_data=None;filename='';mime=''
             if upload:
@@ -254,8 +272,8 @@ class H(BaseHTTPRequestHandler):
             s=self.require(True)
             if not s:return
             if not self.check_csrf(s,d):return
-            try:lead=int(d.get('lead_id',0))
-            except:return self.reply(400,{'error':'Некорректная заявка'})
+            lead=parse_positive_id(d.get('lead_id'))
+            if lead is None:return self.reply(400,{'error':'Некорректная заявка'})
             with conn() as c:
                 if not c.execute('SELECT id FROM leads WHERE id=?',(lead,)).fetchone():return self.reply(404,{'error':'Заявка не найдена'})
                 c.execute("UPDATE messages SET seen=1 WHERE lead_id=? AND sender='client' AND seen=0",(lead,))
