@@ -67,7 +67,7 @@ class H(BaseHTTPRequestHandler):
         path=urlparse(self.path).path
         files={'/':'index.html','/account':'account.html','/admin':'admin.html','/account.html':'account.html','/admin.html':'admin.html','/client.js':'client.js','/admin.js':'admin.js'}
         if path in files:
-            f=ROOT/'public'/files[path]
+            f=ROOT/files[path]
             return self.reply(200,f.read_bytes(),'text/html; charset=utf-8' if f.suffix=='.html' else 'text/javascript; charset=utf-8')
         if path=='/api/me':
             s=self.session()
