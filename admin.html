@@ -36,8 +36,7 @@ h1,h2,h3,p{margin-top:0}h1{font:200 27px/1.2 Inter,system-ui,sans-serif;letter-s
 <section id="panel" class="hidden">
 <div class="box">
 <div class="section-title"><div><div class="sub" style="letter-spacing:.16em;text-transform:uppercase;margin-bottom:8px">Панель управления · Адвокатский кабинет</div><h1>Добро пожаловать, Станислав</h1><h2 style="margin:10px 0 4px">Заявки клиентов <span id="unreadTotal">Нет новых сообщений</span></h2><div class="sub">Управление обращениями и перепиской</div></div><div class="toolbar"><span id="updated" class="updated">Данные ещё не загружены</span><button id="refresh" type="button" class="btn secondary">↻ Обновить</button><button id="settingsToggle" type="button" class="btn secondary">⚙ Настройки</button><button id="logout" class="btn secondary">Выйти</button></div></div>
-<div id="settingsPanel" class="box hidden" style="margin-top:14px"><div class="section-title"><div><h2>Настройки и состояние сайта</h2><p class="sub">Сводка доступности основных функций панели.</p></div><button id="settingsClose" type="button" class="btn secondary">Закрыть</button></div><div class="box" style="margin-top:14px"><h2>Антивирус и безопасность</h2><p class="sub">Проверка вложений в заявках выполняется серверным ClamAV, если антивирусный движок установлен. Этот сайт не может просканировать весь телефон или другие приложения администратора.</p><div class="stat"><b>Телефон</b><span>Полная проверка устройства недоступна из браузера. Используйте встроенную защиту Android / Google Play Protect.</span></div></div>
-<div class="stats"><div class="stat"><b id="siteStatus">Проверка…</b><span>Связь с сервером</span></div><div class="stat"><b id="sessionStatus">Активна</b><span>Сессия администратора</span></div><div class="stat"><b id="dataStatus">—</b><span>Последняя загрузка данных</span></div><div class="stat"><b id="browserStatus">—</b><span>Соединение устройства</span></div></div><p class="sub">Статус сервера определяется по успешному ответу защищённого API. Это не мониторинг Railway и не проверка защиты от DDoS.</p></div>
+<div id="settingsPanel" class="box hidden" style="margin-top:14px"><div class="section-title"><div><h2>Настройки и состояние сайта</h2><p class="sub">Сводка доступности основных функций панели.</p></div><button id="settingsClose" type="button" class="btn secondary">Закрыть</button></div><div class="stats"><div class="stat"><b id="siteStatus">Проверка…</b><span>Связь с сервером</span></div><div class="stat"><b id="sessionStatus">Активна</b><span>Сессия администратора</span></div><div class="stat"><b id="dataStatus">—</b><span>Последняя загрузка данных</span></div><div class="stat"><b id="browserStatus">—</b><span>Соединение устройства</span></div></div><p class="sub">Статус сервера определяется по успешному ответу защищённого API. Это не мониторинг Railway и не проверка защиты от DDoS.</p></div>
 <div class="stats">
 <div class="stat"><b id="statAll">0</b><span>Всего заявок</span></div>
 <div class="stat"><b id="statNew">0</b><span>Новые сообщения</span></div>
@@ -45,20 +44,6 @@ h1,h2,h3,p{margin-top:0}h1{font:200 27px/1.2 Inter,system-ui,sans-serif;letter-s
 <div class="stat"><b id="statDone">0</b><span>Завершено</span></div>
 </div>
 </div>
-<section class="box" id="antivirusPanel">
-<div class="section-title"><div><h2>Антивирус</h2><p class="sub">Проверка исходников сайта, загрузок и записей SQLite. Найденный код не запускается.</p></div><span id="avState" class="status">Ожидание</span></div>
-<div class="toolbar" style="margin:12px 0"><button id="avQuick" type="button" class="btn">Быстрая проверка</button><button id="avFull" type="button" class="btn secondary">Полная проверка</button><button id="avRefresh" type="button" class="btn secondary">Обновить отчёт</button></div>
-<div class="stat"><div class="toolbar" style="justify-content:space-between"><b id="avProgressText">Проверка не запускалась</b><span id="avProgressPct">0%</span></div><div style="height:7px;background:#ffffff18;border-radius:8px;overflow:hidden;margin-top:10px"><div id="avProgress" style="height:100%;width:0%;background:#b9c2cc;transition:width .25s"></div></div><p id="avEngines" class="sub" style="margin:10px 0 0">Движки загружаются…</p></div>
-<div class="stats"><div class="stat"><b id="avCritical">0</b><span>Критические</span></div><div class="stat"><b id="avHigh">0</b><span>Высокий риск</span></div><div class="stat"><b id="avMedium">0</b><span>Средний риск</span></div><div class="stat"><b id="avLow">0</b><span>Низкий риск</span></div></div>
-<h2>Результаты проверки</h2><div id="avFindings"><div class="empty">Запусти проверку, чтобы получить отчёт.</div></div>
-<h2 style="margin-top:20px">История проверок</h2><div id="avRuns" class="sub">Проверок пока нет.</div>
-<p class="sub" style="margin-top:12px">ClamAV, YARA и pip-audit показываются как доступные только при наличии соответствующих программ и правил на сервере. Отсутствие движка не считается чистым результатом.</p>
-<div class="toolbar" style="margin-top:14px;align-items:end">
-<label class="field" style="flex:1;min-width:170px"><span>Автопроверка</span><select id="avInterval"><option value="0">Выключена</option><option value="6">Каждые 6 часов</option><option value="12">Каждые 12 часов</option><option value="24">Ежедневно</option><option value="48">Раз в 2 дня</option><option value="168">Еженедельно</option></select></label>
-<label class="field" style="flex:2;min-width:200px"><span>Email для предупреждений</span><input id="avEmail" type="email" placeholder="admin@example.com" autocomplete="email"></label>
-<button id="avSaveSettings" type="button" class="btn secondary">Сохранить расписание</button>
-</div><p id="avSettingsNote" class="sub">Для отправки писем настрой SMTP_HOST, SMTP_PORT, SMTP_USER, SMTP_PASSWORD и SMTP_FROM в Railway Variables.</p>
-</section>
 <div class="grid">
 <section class="box">
 <div class="list-head"><h2>Обращения</h2><span id="shownCount" class="sub">0</span></div>
