@@ -28,7 +28,7 @@ PATTERNS = [
 ]
 SCRIPT_MARKUP = re.compile(r"<\s*(?:script|iframe)\b|javascript\s*:|(?:window\.)?location\s*=|document\.location", re.I)
 URL_RE = re.compile(r"https?://[^\s\"'<>]+", re.I)
-EICAR = b"X5O!P%@AP[4\\\\\\\\P" + b"ZX54(P^)7CC)7}$EICAR-STANDARD-ANTIVIRUS-TEST-FILE!$H+H*"
+EICAR = b"X5O!P%@AP[4\\P" + b"ZX54(P^)7CC)7}$EICAR-STANDARD-ANTIVIRUS-TEST-FILE!$H+H*"
 
 def connect(db_path):
     c = sqlite3.connect(str(db_path), timeout=20)
