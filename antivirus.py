@@ -254,12 +254,15 @@ def scheduler_loop(db_path, root, data_dir, uploads):
                 nxt = c.execute("SELECT value FROM av_settings WHERE key='next_run'").fetchone()
             hours = int(row["value"]) if row else 0
             next_run = int(nxt["value"]) if nxt else 0
+            should_start = False
             if hours > 0 and int(time.time()) >= next_run:
                 with connect(db_path) as c:
                     active = c.execute("SELECT 1 FROM av_runs WHERE status IN ('queued','running') LIMIT 1").fetchone()
                     if not active:
                         c.execute("INSERT OR REPLACE INTO av_settings(key,value) VALUES('next_run',?)", (str(int(time.time()) + hours * 3600),))
-                        start_scan(db_path, root, data_dir, uploads, "full")
+                        should_start = True
+            if should_start:
+                start_scan(db_path, root, data_dir, uploads, "full")
         except Exception:
             pass
 
