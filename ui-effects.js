@@ -9,12 +9,10 @@ css.textContent=`
 .fx-observe{opacity:0;transform:translateY(12px);transition:opacity .45s ease,transform .45s ease}.fx-observe.fx-visible{opacity:1;transform:none}
 .fx-ripple-wave{position:absolute;border-radius:50%;pointer-events:none;background:currentColor;opacity:.16;transform:scale(0);animation:fx-ripple .55s ease-out forwards;z-index:0}
 @keyframes fx-ripple{to{transform:scale(1);opacity:0}}
-.fx-sound-toggle{position:fixed;z-index:9999;right:16px;bottom:16px;width:44px;height:44px;border-radius:50%;border:1px solid #b9c2cc88;background:#111418f2;color:#eef2f6;box-shadow:0 8px 26px #0005;backdrop-filter:blur(12px);font:500 18px/1 system-ui;cursor:pointer}
-.fx-sound-toggle[aria-pressed=false]{opacity:.68}
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{scroll-behavior:auto!important;animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important}}
 `;
 document.head.append(css);
-let enabled=true;try{enabled=localStorage.getItem("cabinet_ui_sound")!=="off"}catch{}
+const enabled=true;
 let audio=null,lastSound=0;
 function getAudio(){
  const C=window.AudioContext||window.webkitAudioContext;
@@ -53,23 +51,11 @@ function play(kind){
  else sequence([[587.33,0,.075,.06],[698.46,.05,.1,.05]]);
 }
 function init(){
- if(document.querySelector(".fx-sound-toggle"))return;
- const toggle=document.createElement("button");toggle.type="button";toggle.className="fx-sound-toggle";
- toggle.setAttribute("aria-label",enabled?"Выключить звуки кнопок":"Включить звуки кнопок");
- toggle.setAttribute("aria-pressed",String(enabled));toggle.textContent=enabled?"♪":"♫̸";
- document.body.append(toggle);
- toggle.addEventListener("click",()=>{
-  enabled=!enabled;try{localStorage.setItem("cabinet_ui_sound",enabled?"on":"off")}catch{}
-  toggle.textContent=enabled?"♪":"♫̸";
-  toggle.setAttribute("aria-pressed",String(enabled));
-  toggle.setAttribute("aria-label",enabled?"Выключить звуки кнопок":"Включить звуки кнопок");
-  if(enabled){unlockAudio();play("toggle")}
- });
  document.addEventListener("pointerdown",()=>{if(enabled)unlockAudio()},{passive:true});
  document.addEventListener("keydown",e=>{if(enabled&&(e.key==="Enter"||e.key===" "))unlockAudio()});
  document.addEventListener("click",e=>{
   const el=e.target.closest("button,.btn,.attach-btn,a[role=button],summary");
-  if(!el||el===toggle)return;
+  if(!el)return;
   if(enabled)unlockAudio();
   el.classList.add("fx-ripple");
   const kind=el.matches("form button[type=submit],form button:not([type]),button[type=submit]")?"submit":el.matches("a")?"nav":el.matches("[aria-pressed]")?"toggle":"tap";
