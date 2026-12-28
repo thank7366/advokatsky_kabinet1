@@ -10,6 +10,7 @@ DB=DATA/'cabinet.sqlite3'
 UPLOADS=DATA/'uploads'
 UPLOADS.mkdir(parents=True,exist_ok=True)
 MAX_UPLOAD=50*1024*1024
+LEAD_STATUSES=('Новая','В работе','Ожидает клиента','Завершена')
 ALLOWED_MEDIA={'image/jpeg':'.jpg','image/png':'.png','image/gif':'.gif','image/webp':'.webp','image/heic':'.heic','video/mp4':'.mp4','video/webm':'.webm','video/quicktime':'.mov'}
 ADMIN_PASSWORD=os.getenv('ADMIN_PASSWORD','')
 if os.getenv('RAILWAY_ENVIRONMENT') and len(ADMIN_PASSWORD)<12:
@@ -203,7 +204,7 @@ class H(BaseHTTPRequestHandler):
         except Exception:return self.reply(400,{'error':'Некорректный запрос'})
         ip=self.client_address[0]
         if path in ('/api/register','/api/login','/api/admin/login') and not rate_ok('auth-ip:'+ip,limit=8,period=300):return self.reply(429,{'error':'Слишком много попыток входа. Попробуйте через 5 минут.'})
-        limits={'/api/leads':(5,600),'/api/messages':(15,60),'/api/access-key':(3,3600),'/api/admin/reply':(60,60),'/api/admin/seen':(120,60),'/api/logout':(20,60)}
+        limits={'/api/leads':(5,600),'/api/messages':(15,60),'/api/access-key':(3,3600),'/api/admin/reply':(60,60),'/api/admin/seen':(120,60),'/api/admin/status':(60,60),'/api/logout':(20,60)}
         if path in limits:
             cap,period=limits[path]
             if not rate_ok('api:'+ip+':'+path,limit=cap,period=period):return self.reply(429,{'error':'Слишком много запросов. Попробуйте позже.'})
@@ -308,14 +309,31 @@ class H(BaseHTTPRequestHandler):
                 if not c.execute('SELECT id FROM leads WHERE id=?',(lead,)).fetchone():return self.reply(404,{'error':'Заявка не найдена'})
                 c.execute("UPDATE messages SET seen=1 WHERE lead_id=? AND sender='client' AND seen=0",(lead,))
             return self.reply(200,{'ok':True})
+        if path=='/api/admin/status':
+            s=self.require(True)
+            if not s:return
+            if not self.check_csrf(s,d):return
+            lead=parse_positive_id(d.get('lead_id'))
+            status=clean(d.get('status'),40)
+            if lead is None:return self.reply(400,{'error':'Некорректная заявка'})
+            if status not in LEAD_STATUSES:return self.reply(400,{'error':'Недопустимый статус заявки'})
+            with conn() as c:
+                row=c.execute('SELECT status FROM leads WHERE id=?',(lead,)).fetchone()
+                if not row:return self.reply(404,{'error':'Заявка не найдена'})
+                current=row['status']
+                if current!=status:
+                    now=int(time.time())
+                    c.execute('UPDATE leads SET status=? WHERE id=?',(status,lead))
+                    c.execute('INSERT INTO status_history(lead_id,old_status,new_status,changed_by,created) VALUES(?,?,?,?,?)',(lead,current,status,'admin',now))
+            return self.reply(200,{'ok':True,'status':status})
         if path=='/api/admin/reply':
             s=self.require(True)
             if not s:return
             if not self.check_csrf(s,d):return
-            try:lead=int(d.get('lead_id',0))
-            except:return self.reply(400,{'error':'Некорректная заявка'})
+            lead=parse_positive_id(d.get('lead_id'))
+            if lead is None:return self.reply(400,{'error':'Некорректная заявка'})
             body=clean(d.get('body'),4000);status=clean(d.get('status','В работе'),40)
-            if status not in ('В работе','Ожидает клиента','Завершена'):return self.reply(400,{'error':'Недопустимый статус заявки'})
+            if status not in LEAD_STATUSES[1:]:return self.reply(400,{'error':'Недопустимый статус заявки'})
             if not body:return self.reply(400,{'error':'Введите ответ'})
             with conn() as c:
                 if not c.execute('SELECT id FROM leads WHERE id=?',(lead,)).fetchone():return self.reply(404,{'error':'Заявка не найдена'})
