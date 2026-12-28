@@ -22,6 +22,9 @@ function showNotice(leadId,body){
 function hideNotice(){const n=$('replyNotice');if(n)n.classList.remove('show')}
 function show(mode){$('login').classList.toggle('hidden',mode!=='login');$('register').classList.toggle('hidden',mode!=='register');$('showLogin').classList.toggle('alt',mode!=='login');$('showReg').classList.toggle('alt',mode!=='register');$('authError').textContent=''}
 $('showLogin').onclick=()=>show('login');$('showReg').onclick=()=>show('register');
+function showAccessKey(code,intro){$('keyIntro').textContent=intro||'Сохраните ключ в надёжном месте. Он показывается только один раз.';$('keyCode').textContent=code;$('keyPanel').classList.remove('hidden')}
+$('copyKey').onclick=async()=>{try{await navigator.clipboard.writeText($('keyCode').textContent);$('copyKey').textContent='Скопировано'}catch(e){$('keyIntro').textContent='Выделите ключ и скопируйте его вручную.'}};
+$('hideKey').onclick=()=>{$('keyPanel').classList.add('hidden')};
 async function enter(){const me=await api('/api/me');if(!me.authenticated||me.admin)return;csrf=me.csrf;$('auth').classList.add('hidden');$('cabinet').classList.remove('hidden');$('welcome').textContent=`Здравствуйте, ${me.user.name}. Здесь находятся ваши заявки и ответы.`;await refresh(false);const pending=sessionStorage.getItem('pendingLead');if(pending){sessionStorage.removeItem('pendingLead');try{const d=JSON.parse(pending);await api('/api/leads',{topic:d.topic,message:`Имя: ${d.name}\nКонтакт: ${d.contact}\n\n${d.message||'Прошу связаться со мной.'}`,csrf});$('leadNotice').textContent='Заявка с главной страницы отправлена.';await refresh(false)}catch(e){$('leadNotice').textContent=e.message}}}
 async function refresh(detect=true){
   const d=await api('/api/client');leads=d.leads;messages=d.messages;
@@ -69,7 +72,7 @@ $('login').onsubmit=async e=>{e.preventDefault();try{
 $('register').onsubmit=async e=>{e.preventDefault();try{
  const d=Object.fromEntries(new FormData(e.target));d.remember=$('registerRemember').checked;
  rememberEmail(d.email,$('rememberRegisterEmail').checked);
- await api('/api/register',d);await enter()
+ const result=await api('/api/register',d);await enter();showAccessKey(result.access_code,'Это ваш персональный ключ. Скопируйте и сохраните его сейчас: повторно показать этот же ключ система не сможет.');
 }catch(x){$('authError').textContent=x.message}};
 $('newLead').onsubmit=async e=>{e.preventDefault();try{const d=Object.fromEntries(new FormData(e.target));await api('/api/leads',{...d,csrf});e.target.reset();$('leadNotice').textContent='Заявка отправлена.';await refresh(false)}catch(x){$('leadNotice').textContent=x.message}};
 function showSelectedFile(input){const f=input.files[0];if(f){$('photoFile').value=input.id==='photoFile'?input.value:'';$('videoFile').value=input.id==='videoFile'?input.value:'';$('selectedFile').textContent=f.name+' · '+(f.size/1024/1024).toFixed(2)+' МБ'}else $('selectedFile').textContent='Файл не выбран'}
@@ -82,5 +85,7 @@ $('sendMessage').onsubmit=async e=>{e.preventDefault();try{
  await api('/api/messages',{body:d.body||'',attachment,lead_id:selected,csrf});e.target.reset();$('selectedFile').textContent='Файл не выбран';$('chatNotice').textContent='Сообщение отправлено.';await refresh(false)
  }catch(x){$('chatNotice').textContent=x.message}};
 $('logout').onclick=async()=>{await api('/api/logout',{csrf});location.reload()};
+const keyButton=document.createElement('button');keyButton.type='button';keyButton.className='btn';keyButton.textContent='Выпустить новый ключ доступа';keyButton.onclick=async()=>{if(!confirm('Старый пароль или ключ перестанет работать. Выпустить новый ключ?'))return;try{const result=await api('/api/access-key',{csrf});showAccessKey(result.access_code,'Новый ключ выпущен. Старый пароль/ключ больше не действует. Сохраните новый ключ сейчас.')}catch(e){$('keyIntro').textContent=e.message}};
+$('welcome').after(keyButton);
 (async()=>{try{await enter()}catch(e){}})();
 setInterval(()=>{if(!$('cabinet').classList.contains('hidden'))refresh().catch(()=>{})},12000);
