@@ -69,10 +69,13 @@ class H(BaseHTTPRequestHandler):
         return True
     def do_GET(self):
         path=urlparse(self.path).path
-        files={'/':'index.html','/account':'account.html','/admin':'admin.html','/account.html':'account.html','/admin.html':'admin.html','/client.js':'client.js','/admin.js':'admin.js'}
+        files={'/':'index.html','/account':'account.html','/admin':'admin.html','/account.html':'account.html','/admin.html':'admin.html','/client.js':'client.js','/admin.js':'admin.js','/notify.js':'notify.js'}
         if path in files:
             f=ROOT/files[path]
             return self.reply(200,f.read_bytes(),'text/html; charset=utf-8' if f.suffix=='.html' else 'text/javascript; charset=utf-8')
+        if path=='/api/stats':
+            with conn() as c:total=c.execute('SELECT COUNT(*) FROM leads').fetchone()[0]
+            return self.reply(200,{'total':total})
         if path=='/api/me':
             s=self.session()
             if not s:return self.reply(200,{'authenticated':False})
@@ -143,6 +146,14 @@ class H(BaseHTTPRequestHandler):
                 if not own:return self.reply(404,{'error':'Заявка не найдена'})
                 if len(body)<1:return self.reply(400,{'error':'Введите сообщение'})
                 c.execute("INSERT INTO messages(lead_id,sender,body,created) VALUES(?,'client',?,?)",(lead,body,int(time.time())))
+            return self.reply(200,{'ok':True})
+        if path=='/api/seen':
+            s=self.require()
+            if not s:return
+            if not self.check_csrf(s,d):return
+            try:mid=int(d.get('id',0))
+            except:return self.reply(400,{'error':'Некорректное сообщение'})
+            with conn() as c:c.execute("UPDATE messages SET seen=1 WHERE id=? AND sender='admin' AND lead_id IN (SELECT id FROM leads WHERE user_id=?)",(mid,s['user_id']))
             return self.reply(200,{'ok':True})
         if path=='/api/admin/reply':
             s=self.require(True)
