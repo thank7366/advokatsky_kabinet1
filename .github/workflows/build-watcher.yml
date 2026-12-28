@@ -32,6 +32,9 @@ jobs:
         run: echo "7df2a0c9600f6c7b8999202aeae03858884e90e6f4efa3eed39ca847532505c2  the-watcher-1.1.0-source.tar.xz" | sha256sum -c -
       - name: Extract v1.1.0 sources
         run: tar -xJf the-watcher-1.1.0-source.tar.xz
+      - name: Fix Forge 1.20.1 cave sound holder call
+        run: sed -i 's/SoundEvents.AMBIENT_CAVE, SoundSource.HOSTILE/SoundEvents.AMBIENT_CAVE.value(), SoundSource.HOSTILE/' src/main/java/com/horror/watcher/entity/WatcherEntity.java
+        working-directory: watcher_mod
       - name: Build mod
         run: gradle --no-daemon build
         working-directory: watcher_mod
