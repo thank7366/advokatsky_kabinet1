@@ -50,7 +50,8 @@ function renderChat(){
   $('chatTitle').textContent=`Заявка №${l.id} · ${l.topic} · ${l.status}`;$('chat').innerHTML='';
   messages.filter(m=>m.lead_id===selected).forEach(m=>{
     const e=document.createElement('div');e.className='msg '+(m.sender==='admin'?'admin':'');
-    e.innerHTML=`<small>${m.sender==='admin'?'Адвокатский кабинет':'Вы'} · ${new Date(m.created*1000).toLocaleString()}</small><div>${esc(m.body)}</div>`;
+    const media=m.attachment_id?(m.attachment_mime&&m.attachment_mime.startsWith('video/')?'<video controls preload="metadata" src="/api/attachment?id='+encodeURIComponent(m.attachment_id)+'"></video>':'<a target="_blank" rel="noopener" href="/api/attachment?id='+encodeURIComponent(m.attachment_id)+'"><img loading="lazy" src="/api/attachment?id='+encodeURIComponent(m.attachment_id)+'" alt="Вложение"></a><div><a target="_blank" rel="noopener" href="/api/attachment?id='+encodeURIComponent(m.attachment_id)+'">'+esc(m.attachment_name||'Открыть файл')+'</a></div>'):'';
+    e.innerHTML=`<small>${m.sender==='admin'?'Адвокатский кабинет':'Вы'} · ${new Date(m.created*1000).toLocaleString()}</small><div>${esc(m.body)}</div>`+media;
     $('chat').append(e);
   });
   $('sendMessage').classList.remove('hidden');
@@ -59,7 +60,12 @@ function esc(s){return String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;',
 $('login').onsubmit=async e=>{e.preventDefault();try{const d=Object.fromEntries(new FormData(e.target));await api('/api/login',d);await enter()}catch(x){$('authError').textContent=x.message}};
 $('register').onsubmit=async e=>{e.preventDefault();try{const d=Object.fromEntries(new FormData(e.target));await api('/api/register',d);await enter()}catch(x){$('authError').textContent=x.message}};
 $('newLead').onsubmit=async e=>{e.preventDefault();try{const d=Object.fromEntries(new FormData(e.target));await api('/api/leads',{...d,csrf});e.target.reset();$('leadNotice').textContent='Заявка отправлена.';await refresh(false)}catch(x){$('leadNotice').textContent=x.message}};
-$('sendMessage').onsubmit=async e=>{e.preventDefault();try{const d=Object.fromEntries(new FormData(e.target));await api('/api/messages',{...d,lead_id:selected,csrf});e.target.reset();$('chatNotice').textContent='Сообщение отправлено.';await refresh(false)}catch(x){$('chatNotice').textContent=x.message}};
+$('sendMessage').onsubmit=async e=>{e.preventDefault();try{
+ const d=Object.fromEntries(new FormData(e.target));const file=$('messageFile').files[0];let attachment=null;
+ if(file){if(file.size>20*1024*1024)throw Error('Максимальный размер файла — 20 МБ.');if(!(file.type.startsWith('image/')||file.type.startsWith('video/')))throw Error('Можно прикреплять только фото и видео.');attachment={name:file.name,mime:file.type,data:await new Promise((resolve,reject)=>{const r=new FileReader();r.onload=()=>resolve(r.result);r.onerror=()=>reject(Error('Не удалось прочитать файл'));r.readAsDataURL(file)})}}
+ if(!String(d.body||'').trim()&&!attachment)throw Error('Напишите сообщение или прикрепите фото/видео.');
+ await api('/api/messages',{body:d.body||'',attachment,lead_id:selected,csrf});e.target.reset();$('chatNotice').textContent='Сообщение отправлено.';await refresh(false)
+ }catch(x){$('chatNotice').textContent=x.message}};
 $('logout').onclick=async()=>{await api('/api/logout',{csrf});location.reload()};
 (async()=>{try{await enter()}catch(e){}})();
 setInterval(()=>{if(!$('cabinet').classList.contains('hidden'))refresh().catch(()=>{})},12000);
