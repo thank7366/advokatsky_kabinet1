@@ -1,0 +1,159 @@
+import os, re, json, time, hmac, hashlib, secrets, sqlite3, threading
+from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
+from urllib.parse import urlparse
+from pathlib import Path
+
+ROOT=Path(__file__).resolve().parent
+DATA=Path(os.getenv('DATA_DIR','/data' if os.getenv('RAILWAY_ENVIRONMENT') else str(ROOT/'data')))
+DATA.mkdir(parents=True,exist_ok=True)
+DB=DATA/'cabinet.sqlite3'
+ADMIN_PASSWORD=os.getenv('ADMIN_PASSWORD','')
+if os.getenv('RAILWAY_ENVIRONMENT') and len(ADMIN_PASSWORD)<12:
+    raise SystemExit('Set ADMIN_PASSWORD in Railway Variables (at least 12 characters).')
+SESSIONS={}; LOCK=threading.RLock(); RATE={}
+
+def conn():
+    c=sqlite3.connect(DB,timeout=20); c.row_factory=sqlite3.Row; c.execute('PRAGMA foreign_keys=ON'); return c
+with conn() as c:
+    c.executescript('''CREATE TABLE IF NOT EXISTS users(id INTEGER PRIMARY KEY, name TEXT NOT NULL, contact TEXT NOT NULL, email TEXT NOT NULL UNIQUE, salt BLOB NOT NULL, pw BLOB NOT NULL, created INTEGER NOT NULL);
+    CREATE TABLE IF NOT EXISTS leads(id INTEGER PRIMARY KEY,user_id INTEGER NOT NULL REFERENCES users(id),topic TEXT NOT NULL,message TEXT NOT NULL,status TEXT NOT NULL DEFAULT 'Новая',created INTEGER NOT NULL);
+    CREATE TABLE IF NOT EXISTS messages(id INTEGER PRIMARY KEY,lead_id INTEGER NOT NULL REFERENCES leads(id),sender TEXT NOT NULL,body TEXT NOT NULL,created INTEGER NOT NULL,seen INTEGER NOT NULL DEFAULT 0);
+    CREATE TABLE IF NOT EXISTS sessions(token TEXT PRIMARY KEY,user_id INTEGER,admin INTEGER NOT NULL DEFAULT 0,csrf TEXT NOT NULL,expires INTEGER NOT NULL);''')
+
+def pw_hash(password,salt): return hashlib.scrypt(password.encode(),salt=salt,n=2**14,r=8,p=1,dklen=32)
+def clean(s,n): return str(s or '').strip()[:n]
+def rate_ok(key,limit=8,period=300):
+    now=time.time(); a=[t for t in RATE.get(key,[]) if now-t<period];
+    if len(a)>=limit: RATE[key]=a; return False
+    a.append(now); RATE[key]=a; return True
+
+class H(BaseHTTPRequestHandler):
+    server_version='CabinetServer'
+    def log_message(self,*a): pass
+    def reply(self,status,obj,ctype='application/json; charset=utf-8',cookie=None):
+        b=obj if isinstance(obj,bytes) else json.dumps(obj,ensure_ascii=False).encode()
+        self.send_response(status); self.send_header('Content-Type',ctype); self.send_header('Content-Length',str(len(b)))
+        self.send_header('X-Content-Type-Options','nosniff'); self.send_header('X-Frame-Options','DENY'); self.send_header('Referrer-Policy','same-origin'); self.send_header('Permissions-Policy','camera=(), microphone=(), geolocation=()'); self.send_header('Cache-Control','no-store')
+        self.send_header('Content-Security-Policy',"default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'")
+        if cookie: self.send_header('Set-Cookie',cookie)
+        self.end_headers(); self.wfile.write(b)
+    def body(self):
+        n=int(self.headers.get('Content-Length','0'))
+        if n>20000: raise ValueError('Слишком большой запрос')
+        return json.loads(self.rfile.read(n) or b'{}')
+    def session(self):
+        token=''
+        for part in self.headers.get('Cookie','').split(';'):
+            if part.strip().startswith('cabinet_session='): token=part.strip().split('=',1)[1]
+        if not token:return None
+        with LOCK:
+            s=SESSIONS.get(token)
+            if s and s['expires']>time.time(): return s
+            SEss=SESSIONS.pop(token,None)
+        return None
+    def require(self,admin=False):
+        s=self.session()
+        if not s or (admin and not s['admin']): self.reply(401,{'error':'Требуется вход'}); return None
+        return s
+    def create_session(self,user_id=None,admin=False):
+        token=secrets.token_urlsafe(36); csrf=secrets.token_urlsafe(24); data={'user_id':user_id,'admin':admin,'csrf':csrf,'expires':time.time()+86400*7}
+        with LOCK: SESSIONS[token]=data
+        secure='; Secure' if self.headers.get('X-Forwarded-Proto')=='https' else ''
+        return data, f'cabinet_session={token}; HttpOnly; SameSite=Lax; Path=/; Max-Age=604800{secure}'
+    def check_csrf(self,s,d):
+        if not hmac.compare_digest(str(d.get('csrf','')),s['csrf']): self.reply(403,{'error':'Обновите страницу и повторите действие'}); return False
+        return True
+    def do_GET(self):
+        path=urlparse(self.path).path
+        files={'/':'index.html','/account':'account.html','/admin':'admin.html','/account.html':'account.html','/admin.html':'admin.html','/client.js':'client.js','/admin.js':'admin.js'}
+        if path in files:
+            f=ROOT/'public'/files[path]
+            return self.reply(200,f.read_bytes(),'text/html; charset=utf-8' if f.suffix=='.html' else 'text/javascript; charset=utf-8')
+        if path=='/api/me':
+            s=self.session()
+            if not s:return self.reply(200,{'authenticated':False})
+            if s['admin']:return self.reply(200,{'authenticated':True,'admin':True,'csrf':s['csrf']})
+            with conn() as c:u=c.execute('SELECT id,name,email,contact FROM users WHERE id=?',(s['user_id'],)).fetchone()
+            return self.reply(200,{'authenticated':bool(u),'admin':False,'csrf':s['csrf'],'user':dict(u) if u else None})
+        if path=='/api/client':
+            s=self.require();
+            if not s:return
+            with conn() as c:
+                leads=c.execute('SELECT id,topic,message,status,created FROM leads WHERE user_id=? ORDER BY id DESC',(s['user_id'],)).fetchall()
+                msgs=c.execute('SELECT m.id,m.lead_id,m.sender,m.body,m.created,m.seen FROM messages m JOIN leads l ON l.id=m.lead_id WHERE l.user_id=? ORDER BY m.id',(s['user_id'],)).fetchall()
+            return self.reply(200,{'leads':[dict(x) for x in leads],'messages':[dict(x) for x in msgs]})
+        if path=='/api/admin/data':
+            s=self.require(True)
+            if not s:return
+            with conn() as c:
+                rows=c.execute('SELECT l.id,l.topic,l.message,l.status,l.created,u.name,u.email,u.contact FROM leads l JOIN users u ON u.id=l.user_id ORDER BY l.id DESC').fetchall()
+                msgs=c.execute('SELECT * FROM messages ORDER BY id').fetchall()
+            return self.reply(200,{'leads':[dict(x) for x in rows],'messages':[dict(x) for x in msgs]})
+        return self.reply(404,{'error':'Не найдено'})
+    def do_POST(self):
+        path=urlparse(self.path).path
+        try:d=self.body()
+        except Exception:return self.reply(400,{'error':'Некорректный запрос'})
+        ip=self.client_address[0]
+        if path in ('/api/register','/api/login','/api/admin/login') and not rate_ok(ip):return self.reply(429,{'error':'Слишком много попыток. Попробуйте позже.'})
+        if path=='/api/register':
+            name=clean(d.get('name'),100);contact=clean(d.get('contact'),120);email=clean(d.get('email'),190).lower();password=str(d.get('password',''))
+            if len(name)<2 or len(contact)<3 or not re.fullmatch(r'[^\s@]+@[^\s@]+\.[^\s@]+',email) or len(password)<10:return self.reply(400,{'error':'Проверьте имя, контакт, email и пароль (не менее 10 символов).'})
+            salt=secrets.token_bytes(16); digest=pw_hash(password,salt)
+            try:
+                with conn() as c:c.execute('INSERT INTO users(name,contact,email,salt,pw,created) VALUES(?,?,?,?,?,?)',(name,contact,email,salt,digest,int(time.time()))); uid=c.execute('SELECT last_insert_rowid()').fetchone()[0]
+            except sqlite3.IntegrityError:return self.reply(409,{'error':'Аккаунт с таким email уже существует.'})
+            s,cookie=self.create_session(uid);return self.reply(200,{'ok':True,'csrf':s['csrf']},cookie=cookie)
+        if path=='/api/login':
+            email=clean(d.get('email'),190).lower();password=str(d.get('password',''))
+            with conn() as c:u=c.execute('SELECT * FROM users WHERE email=?',(email,)).fetchone()
+            if not u or not hmac.compare_digest(pw_hash(password,u['salt']),u['pw']):return self.reply(401,{'error':'Неверный email или пароль.'})
+            s,cookie=self.create_session(u['id']);return self.reply(200,{'ok':True,'csrf':s['csrf']},cookie=cookie)
+        if path=='/api/admin/login':
+            if not ADMIN_PASSWORD:return self.reply(503,{'error':'Администраторский пароль не настроен в переменных сервера.'})
+            if not hmac.compare_digest(str(d.get('password','')),ADMIN_PASSWORD):return self.reply(401,{'error':'Неверный пароль.'})
+            s,cookie=self.create_session(admin=True);return self.reply(200,{'ok':True,'csrf':s['csrf']},cookie=cookie)
+        if path=='/api/logout':
+            s=self.session()
+            if s and not self.check_csrf(s,d):return
+            token=''
+            for p in self.headers.get('Cookie','').split(';'):
+                if p.strip().startswith('cabinet_session='):token=p.strip().split('=',1)[1]
+            with LOCK:SESSIONS.pop(token,None)
+            return self.reply(200,{'ok':True},cookie='cabinet_session=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0')
+        if path=='/api/leads':
+            s=self.require();
+            if not s:return
+            if not self.check_csrf(s,d):return
+            topic=clean(d.get('topic'),100);message=clean(d.get('message'),4000)
+            if not topic or len(message)<5:return self.reply(400,{'error':'Укажите тему и опишите вопрос (минимум 5 символов).'})
+            with conn() as c:c.execute('INSERT INTO leads(user_id,topic,message,created) VALUES(?,?,?,?)',(s['user_id'],topic,message,int(time.time())))
+            return self.reply(200,{'ok':True})
+        if path=='/api/messages':
+            s=self.require();
+            if not s:return
+            if not self.check_csrf(s,d):return
+            body=clean(d.get('body'),4000);lead=int(d.get('lead_id',0))
+            with conn() as c:
+                own=c.execute('SELECT id FROM leads WHERE id=? AND user_id=?',(lead,s['user_id'])).fetchone()
+                if not own:return self.reply(404,{'error':'Заявка не найдена'})
+                if len(body)<1:return self.reply(400,{'error':'Введите сообщение'})
+                c.execute("INSERT INTO messages(lead_id,sender,body,created) VALUES(?,'client',?,?)",(lead,body,int(time.time())))
+            return self.reply(200,{'ok':True})
+        if path=='/api/admin/reply':
+            s=self.require(True)
+            if not s:return
+            if not self.check_csrf(s,d):return
+            try:lead=int(d.get('lead_id',0))
+            except:return self.reply(400,{'error':'Некорректная заявка'})
+            body=clean(d.get('body'),4000);status=clean(d.get('status','В работе'),40)
+            if not body:return self.reply(400,{'error':'Введите ответ'})
+            with conn() as c:
+                if not c.execute('SELECT id FROM leads WHERE id=?',(lead,)).fetchone():return self.reply(404,{'error':'Заявка не найдена'})
+                c.execute("INSERT INTO messages(lead_id,sender,body,created) VALUES(?,'admin',?,?)",(lead,body,int(time.time())))
+                c.execute('UPDATE leads SET status=? WHERE id=?',(status,lead))
+            return self.reply(200,{'ok':True})
+        return self.reply(404,{'error':'Не найдено'})
+
+if __name__=='__main__':
+    ThreadingHTTPServer(('0.0.0.0',int(os.getenv('PORT','8000'))),H).serve_forever()
