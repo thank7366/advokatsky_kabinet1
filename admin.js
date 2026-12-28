@@ -1,4 +1,4 @@
-let csrf='',leads=[],messages=[],selected=0;
+let csrf='',leads=[],messages=[],selected=0,onlyUnread=false;
 const $=id=>document.getElementById(id);
 async function api(url,data){
  const r=await fetch(url,{method:data?'POST':'GET',headers:data?{'Content-Type':'application/json'}:{},body:data?JSON.stringify(data):undefined});
@@ -11,8 +11,10 @@ function render(){
  $('unreadTotal').textContent=total?String(total):'Нет новых сообщений';
  $('unreadTotal').classList.toggle('has-unread',total>0);
  $('leads').innerHTML='';
- if(!leads.length)$('leads').textContent='Заявок пока нет.';
- leads.forEach(l=>{
+ const visibleLeads=onlyUnread?leads.filter(l=>unreadFor(l.id)>0):leads;
+ $('filterUnread').textContent=onlyUnread?'Показать все заявки':'Только непрочитанные';
+ if(!visibleLeads.length)$('leads').textContent=onlyUnread?'Непрочитанных сообщений нет.':'Заявок пока нет.';
+ visibleLeads.forEach(l=>{
   const count=unreadFor(l.id),e=document.createElement('div');
   e.className='item'+(selected===l.id?' active':'');
   e.innerHTML=`<div class="item-head"><b>№${l.id} · ${esc(l.name)}</b>${count?`<span class="unread-badge">${count} новых</span>`:''}</div><br>${esc(l.topic)}<br><small>${esc(l.status)} · ${new Date(l.created*1000).toLocaleString()}</small>`;
@@ -37,5 +39,6 @@ async function openLead(id){
 }
 $('login').onsubmit=async e=>{e.preventDefault();try{const d=await api('/api/admin/login',Object.fromEntries(new FormData(e.target)));csrf=d.csrf;$('auth').classList.add('hidden');$('panel').classList.remove('hidden');await load()}catch(x){$('err').textContent=x.message}};
 $('reply').onsubmit=async e=>{e.preventDefault();try{const d=Object.fromEntries(new FormData(e.target));await api('/api/admin/reply',{...d,lead_id:selected,csrf});$('notice').textContent='Ответ отправлен клиенту.';e.target.elements.body.value='';await load()}catch(x){$('notice').textContent=x.message}};
+$('filterUnread').onclick=()=>{onlyUnread=!onlyUnread;render()};
 $('logout').onclick=async()=>{await api('/api/logout',{csrf});location.reload()};
 setInterval(()=>{if(!$('panel').classList.contains('hidden'))load().catch(()=>{})},12000);
