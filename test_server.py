@@ -28,6 +28,18 @@ class ValidationTests(unittest.TestCase):
         code = server.make_access_code()
         self.assertRegex(code, r"^[A-HJ-NP-Z2-9]{4}(-[A-HJ-NP-Z2-9]{4}){5}$")
 
+
+    def test_rate_limiter_recovers_from_malformed_stored_hits(self):
+        import hashlib
+        key = "test-malformed-rate-limit"
+        digest = hashlib.sha256(key.encode()).hexdigest()
+        with server.conn() as connection:
+            connection.execute(
+                "INSERT OR REPLACE INTO rate_limits(key,hits,updated) VALUES(?,?,?)",
+                (digest, '["invalid", true, null]', 1),
+            )
+        self.assertTrue(server.rate_ok(key, limit=2, period=300))
+
     def test_password_hash_is_stable_for_same_salt(self):
         salt = b"0123456789abcdef"
         first = server.pw_hash("example-password", salt)
