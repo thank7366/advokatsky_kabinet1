@@ -1,4 +1,4 @@
-import os, re, json, time, hmac, hashlib, secrets, sqlite3, threading, base64, uuid, logging
+import os, re, json, time, hmac, hashlib, secrets, sqlite3, threading, base64, uuid, logging, shutil, subprocess
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 from urllib.parse import urlparse
 from pathlib import Path
@@ -298,6 +298,23 @@ class H(BaseHTTPRequestHandler):
                     aid=uuid.uuid4().hex;stored=UPLOADS/(aid+ALLOWED_MEDIA[mime]);stored.write_bytes(file_data)
                     c.execute('INSERT INTO attachments(id,message_id,filename,mime,path,size) VALUES(?,?,?,?,?,?)',(aid,mid,filename,mime,str(stored),len(file_data)))
             return self.reply(200,{'ok':True})
+        if path=='/api/admin/scan-attachment':
+            s=self.require(True)
+            if not s:return
+            if not self.check_csrf(s,d):return
+            aid=clean(d.get('attachment_id'),64)
+            if not re.fullmatch(r'[a-f0-9]{32}',aid):return self.reply(400,{'error':'Некорректное вложение'})
+            with conn() as c:
+                row=c.execute('SELECT a.path,a.filename,a.size FROM attachments a JOIN messages m ON m.id=a.message_id JOIN leads l ON l.id=m.lead_id WHERE a.id=?',(aid,)).fetchone()
+            if not row:return self.reply(404,{'error':'Вложение не найдено'})
+            scanner=shutil.which('clamscan')
+            if not scanner:return self.reply(503,{'ok':False,'status':'unavailable','engine':'ClamAV','message':'Антивирусный движок ClamAV не установлен на сервере. Файл не объявлен безопасным.'})
+            try:
+                result=subprocess.run([scanner,'--no-summary','--infected',row['path']],capture_output=True,text=True,timeout=45,check=False)
+            except subprocess.TimeoutExpired:return self.reply(503,{'ok':False,'status':'timeout','engine':'ClamAV','message':'Проверка превысила лимит времени. Повторите позже.'})
+            if result.returncode==1:return self.reply(200,{'ok':True,'status':'infected','engine':'ClamAV','message':'Обнаружена угроза. Не скачивайте и не открывайте файл.'})
+            if result.returncode==0:return self.reply(200,{'ok':True,'status':'clean','engine':'ClamAV','message':'ClamAV не обнаружил известных угроз в этом файле.'})
+            return self.reply(503,{'ok':False,'status':'error','engine':'ClamAV','message':'Антивирус не смог завершить проверку. Файл не объявлен безопасным.'})
         if path=='/api/admin/seen':
             s=self.require(True)
             if not s:return
