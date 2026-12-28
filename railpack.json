@@ -1,5 +1,13 @@
 {
   "$schema": "https://schema.railpack.com",
   "provider": "python",
-  "deploy": { "startCommand": "python server.py" }
+  "deploy": {
+    "startCommand": "python server.py",
+    "aptPackages": [
+      "...",
+      "clamav",
+      "clamav-freshclam",
+      "yara"
+    ]
+  }
 }
