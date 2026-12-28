@@ -43,6 +43,9 @@ public class WatcherEntity extends PathfinderMob {
         super.tick();
         if (level().isClientSide) return;
         ageTicks++;
+        // The Watcher is active from world day 1; later days intensify its behaviour.
+        int day = Math.max(1, (int) (level().getDayTime() / 24000L) + 1);
+        int stage = Math.min(day, 5);
         if (blinkCooldown > 0) blinkCooldown--;
         if (contactCooldown > 0) contactCooldown--;
         if (doorKnockCooldown > 0) doorKnockCooldown--;
@@ -56,17 +59,17 @@ public class WatcherEntity extends PathfinderMob {
             setInvisible(true);
             visibleTicks = 0;
             getNavigation().stop();
-            if (ageTicks % 55 == 0 && random.nextInt(3) == 0) { teleportBehind(target, 9 + random.nextInt(5)); playCaveSound(); }
+            if (ageTicks % Math.max(25, 75 - stage * 10) == 0 && random.nextInt(Math.max(2, 7 - stage)) == 0) { teleportBehind(target, 9 + random.nextInt(5)); playCaveSound(); }
         } else {
             double distance = distanceToSqr(target);
             if (distance > 12 * 12) {
                 Vec3 flank = target.position().subtract(target.getLookAngle().normalize().scale(7));
-                getNavigation().moveTo(flank.x, target.getY(), flank.z, 1.0D);
-            } else if (distance > 4 * 4) getNavigation().moveTo(target, 0.92D);
+                getNavigation().moveTo(flank.x, target.getY(), flank.z, 0.82D + stage * 0.06D);
+            } else if (distance > 4 * 4) getNavigation().moveTo(target, 0.78D + stage * 0.07D);
             else { getNavigation().stop(); getLookControl().setLookAt(target, 30.0F, 30.0F); }
-            if (ageTicks % 240 == 0 && distance > 8 * 8 && random.nextInt(3) == 0) teleportBehind(target, 6 + random.nextInt(4));
-            if (blinkCooldown == 0 && random.nextInt(100) < 5) {
-                visibleTicks = 8; setInvisible(false); blinkCooldown = 100 + random.nextInt(180);
+            if (ageTicks % Math.max(80, 270 - stage * 35) == 0 && distance > 8 * 8 && random.nextInt(Math.max(2, 7 - stage)) == 0) teleportBehind(target, 6 + random.nextInt(4));
+            if (blinkCooldown == 0 && random.nextInt(100) < 2 + stage * 2) {
+                visibleTicks = 8; setInvisible(false); blinkCooldown = Math.max(45, 220 - stage * 25) + random.nextInt(100);
                 level().playSound(null, blockPosition(), SoundEvents.PHANTOM_FLAP, SoundSource.HOSTILE, 0.45f, 0.65f);
             }
         }
@@ -77,9 +80,9 @@ public class WatcherEntity extends PathfinderMob {
         }
         if (caveSoundCooldown == 0) {
             if (distanceToSqr(target) < 32 * 32 && random.nextInt(4) == 0) playCaveSound();
-            caveSoundCooldown = 160 + random.nextInt(220);
+            caveSoundCooldown = Math.max(65, 330 - stage * 45) + random.nextInt(120);
         }
-        if (doorKnockCooldown == 0) { tryKnockAtNearbyDoor(target); doorKnockCooldown = 180 + random.nextInt(260); }
+        if (doorKnockCooldown == 0) { tryKnockAtNearbyDoor(target); doorKnockCooldown = Math.max(90, 430 - stage * 55) + random.nextInt(140); }
         if (ageTicks > 20 * 60 * 8) discard();
     }
 
