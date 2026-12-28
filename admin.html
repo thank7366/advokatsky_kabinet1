@@ -45,6 +45,15 @@ h1,h2,h3,p{margin-top:0}h1{font:200 27px/1.2 Inter,system-ui,sans-serif;letter-s
 <div class="stat"><b id="statDone">0</b><span>Завершено</span></div>
 </div>
 </div>
+<section class="box" id="antivirusPanel">
+<div class="section-title"><div><h2>Антивирус</h2><p class="sub">Проверка исходников сайта, загрузок и записей SQLite. Найденный код не запускается.</p></div><span id="avState" class="status">Ожидание</span></div>
+<div class="toolbar" style="margin:12px 0"><button id="avQuick" type="button" class="btn">Быстрая проверка</button><button id="avFull" type="button" class="btn secondary">Полная проверка</button><button id="avRefresh" type="button" class="btn secondary">Обновить отчёт</button></div>
+<div class="stat"><div class="toolbar" style="justify-content:space-between"><b id="avProgressText">Проверка не запускалась</b><span id="avProgressPct">0%</span></div><div style="height:7px;background:#ffffff18;border-radius:8px;overflow:hidden;margin-top:10px"><div id="avProgress" style="height:100%;width:0%;background:#b9c2cc;transition:width .25s"></div></div><p id="avEngines" class="sub" style="margin:10px 0 0">Движки загружаются…</p></div>
+<div class="stats"><div class="stat"><b id="avCritical">0</b><span>Критические</span></div><div class="stat"><b id="avHigh">0</b><span>Высокий риск</span></div><div class="stat"><b id="avMedium">0</b><span>Средний риск</span></div><div class="stat"><b id="avLow">0</b><span>Низкий риск</span></div></div>
+<h2>Результаты проверки</h2><div id="avFindings"><div class="empty">Запусти проверку, чтобы получить отчёт.</div></div>
+<h2 style="margin-top:20px">История проверок</h2><div id="avRuns" class="sub">Проверок пока нет.</div>
+<p class="sub" style="margin-top:12px">ClamAV, YARA и pip-audit показываются как доступные только при наличии соответствующих программ и правил на сервере. Отсутствие движка не считается чистым результатом.</p>
+</section>
 <div class="grid">
 <section class="box">
 <div class="list-head"><h2>Обращения</h2><span id="shownCount" class="sub">0</span></div>
