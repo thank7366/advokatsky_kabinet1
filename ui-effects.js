@@ -16,26 +16,30 @@ css.textContent=`
 document.head.append(css);
 let enabled=true;try{enabled=localStorage.getItem("cabinet_ui_sound")!=="off"}catch{}
 let audio=null,lastSound=0;
-function tone(freq,start,duration,volume=.025,type="sine"){
- if(!enabled)return;
- try{const C=window.AudioContext||window.webkitAudioContext;if(!C)return;audio=audio||new C();if(audio.state==="suspended")audio.resume();
- const o=audio.createOscillator(),g=audio.createGain();o.type=type;o.frequency.setValueAtTime(freq,audio.currentTime+start);
- g.gain.setValueAtTime(.0001,audio.currentTime+start);g.gain.exponentialRampToValueAtTime(volume,audio.currentTime+start+.012);g.gain.exponentialRampToValueAtTime(.0001,audio.currentTime+start+duration);
- o.connect(g);g.connect(audio.destination);o.start(audio.currentTime+start);o.stop(audio.currentTime+start+duration+.025);
+function unlockAudio(){
+ try{const C=window.AudioContext||window.webkitAudioContext;if(!C)return false;audio=audio||new C();if(audio.state==="suspended")audio.resume().catch(()=>{});return true}catch{return false}
+}
+function tone(freq,start,duration,volume=.055,type="sine"){
+ if(!enabled||!unlockAudio())return;
+ try{
+  const o=audio.createOscillator(),g=audio.createGain(),t=audio.currentTime+Math.max(0,start);
+  o.type=type;o.frequency.setValueAtTime(freq,t);
+  g.gain.setValueAtTime(.0001,t);g.gain.exponentialRampToValueAtTime(volume,t+.018);g.gain.exponentialRampToValueAtTime(.0001,t+duration);
+  o.connect(g);g.connect(audio.destination);o.start(t);o.stop(t+duration+.035);
  }catch{}
 }
 function play(kind){
  const now=performance.now();if(now-lastSound<65)return;lastSound=now;
- if(kind==="submit"){tone(523.25,0,.12,.022);tone(659.25,.075,.16,.02);tone(783.99,.15,.19,.016)}
- else if(kind==="nav"){tone(440,0,.09,.018);tone(587.33,.055,.12,.014)}
- else if(kind==="toggle"){tone(392,0,.08,.015,"triangle");tone(523.25,.045,.1,.012,"triangle")}
- else{tone(587.33,0,.075,.014);tone(698.46,.045,.09,.012)}
+ if(kind==="submit"){tone(523.25,0,.12,.065);tone(659.25,.075,.16,.06);tone(783.99,.15,.19,.05)}
+ else if(kind==="nav"){tone(440,0,.09,.055);tone(587.33,.055,.12,.045)}
+ else if(kind==="toggle"){tone(392,0,.08,.05,"triangle");tone(523.25,.045,.1,.04,"triangle")}
+ else{tone(587.33,0,.075,.05);tone(698.46,.045,.09,.04)}
 }
 const toggle=document.createElement("button");toggle.type="button";toggle.className="fx-sound-toggle";toggle.setAttribute("aria-label",enabled?"Выключить звуки кнопок":"Включить звуки кнопок");toggle.setAttribute("aria-pressed",String(enabled));toggle.textContent=enabled?"♪":"♫̸";
 toggle.addEventListener("click",()=>{enabled=!enabled;try{localStorage.setItem("cabinet_ui_sound",enabled?"on":"off")}catch{};toggle.textContent=enabled?"♪":"♫̸";toggle.setAttribute("aria-pressed",String(enabled));toggle.setAttribute("aria-label",enabled?"Выключить звуки кнопок":"Включить звуки кнопок");if(enabled)play("toggle")});
 document.addEventListener("DOMContentLoaded",()=>{
  document.body.append(toggle);
- document.addEventListener("click",e=>{
+ document.addEventListener("pointerdown",()=>{if(enabled)unlockAudio()},{passive:true});\n document.addEventListener("touchstart",()=>{if(enabled)unlockAudio()},{passive:true,once:true});\n document.addEventListener("click",e=>{
   const el=e.target.closest("button,.btn,.attach-btn,a[role=button]");if(!el||el===toggle)return;
   el.classList.add("fx-ripple");
   const kind=el.matches("form button[type=submit],form button:not([type]),button[type=submit]")?"submit":el.matches("a")?"nav":el.matches("[aria-pressed]")?"toggle":"tap";
