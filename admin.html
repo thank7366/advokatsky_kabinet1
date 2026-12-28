@@ -1,3 +1,60 @@
-<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Администрирование · Адвокат</title><style>
-*{box-sizing:border-box}body{margin:0;background:#f4f6f9;color:#172235;font:15px/1.6 system-ui}.top{background:#101827;color:white;padding:18px max(20px,calc((100% - 1100px)/2));display:flex;justify-content:space-between}.top a{color:#d8b46a;text-decoration:none}.wrap{max-width:1100px;margin:35px auto;padding:0 20px}.box{background:#fff;border:1px solid #e6eaf0;border-radius:14px;padding:24px;margin-bottom:18px}.field{display:block;margin:12px 0}.field span{display:block;color:#667085;font-size:13px}.field input,.field textarea,.field select{width:100%;padding:11px;border:1px solid #ccd4df;border-radius:8px;font:inherit}.field textarea{min-height:110px}.toolbar{display:flex;align-items:center;gap:10px;flex-wrap:wrap}.btn.secondary{background:#edf1f5;color:#243247;border:1px solid #d8dee8}.btn{background:#d8b46a;color:#172235;border:0;border-radius:8px;padding:11px 17px;font-weight:750;cursor:pointer}.grid{display:grid;grid-template-columns:360px 1fr;gap:18px}.item{padding:14px;border:1px solid #e6eaf0;border-radius:9px;margin:10px 0;cursor:pointer}.item.active{border-color:#b38d4b;background:#fffaf0}.item-head{display:flex;align-items:center;justify-content:space-between;gap:8px}.unread-badge{background:#a83232;color:#fff;border-radius:20px;padding:2px 9px;font-size:12px;font-weight:700;white-space:nowrap}#unreadTotal{display:inline-block;margin-left:12px;padding:5px 11px;border-radius:20px;background:#edf1f5;color:#536174;font-size:13px;font-weight:700}#unreadTotal.has-unread{background:#fff0ee;color:#a83232}.msg{background:#edf1f5;padding:11px;border-radius:10px;margin:9px 0;white-space:pre-wrap}.msg.client{background:#fff1cf}.hidden{display:none!important}.error{color:#a22}@media(max-width:760px){.grid{grid-template-columns:1fr}}
-</style></head><body><header class="top"><b>§ АДВОКАТ · АДМИНИСТРИРОВАНИЕ</b><a href="/">Открыть сайт</a></header><main class="wrap"><section id="auth" class="box"><h1>Вход администратора</h1><form id="login"><label class="field"><span>Пароль администратора</span><input name="password" type="password" required autocomplete="current-password"></label><button class="btn">Войти</button><p id="err" class="error"></p></form></section><section id="panel" class="hidden"><div class="box"><h1>Заявки клиентов <span id="unreadTotal">Нет новых сообщений</span></h1><div class="toolbar"><button id="filterUnread" type="button" class="btn secondary">Только непрочитанные</button><button id="logout" class="btn">Выйти</button></div></div><div class="grid"><section class="box"><div id="leads"></div></section><section class="box"><h2 id="title">Выберите заявку</h2><div id="details"></div><div id="chat"></div><form id="reply" class="hidden"><label class="field"><span>Ответ клиенту</span><textarea name="body" maxlength="4000" required></textarea></label><label class="field"><span>Статус заявки</span><select name="status"><option>В работе</option><option>Ожидает клиента</option><option>Завершена</option></select></label><button class="btn">Отправить ответ в чат</button><p id="notice"></p></form></section></div></section></main><script src="/admin.js"></script></body></html>
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Администрирование · Адвокат</title>
+<style>
+:root{--ink:#172235;--muted:#718096;--line:#e5eaf1;--gold:#c9a45f;--navy:#101a2b;--bg:#f3f5f8;--green:#16794b;--red:#a83232}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.55 system-ui,-apple-system,Segoe UI,sans-serif}
+.top{background:var(--navy);color:#fff;padding:17px max(20px,calc((100% - 1240px)/2));display:flex;align-items:center;justify-content:space-between;gap:14px}.brand{font-weight:850;letter-spacing:.04em}.top a{color:#e4c47f;text-decoration:none}
+.wrap{max-width:1240px;margin:28px auto;padding:0 20px}.box{background:#fff;border:1px solid var(--line);border-radius:16px;padding:20px;margin-bottom:16px;box-shadow:0 5px 20px #14233a08}
+h1,h2,h3,p{margin-top:0}h1{font-size:23px;margin-bottom:5px}h2{font-size:18px;margin-bottom:12px}.muted,.sub{color:var(--muted)}.sub{font-size:13px}
+.field{display:block;margin:12px 0}.field span{display:block;color:var(--muted);font-size:12px;font-weight:650;margin-bottom:5px}
+.field input,.field textarea,.field select,.filter-input,.filter-select{width:100%;padding:11px 12px;border:1px solid #d7dee8;border-radius:9px;font:inherit;color:var(--ink);background:#fff;outline:none}
+.field input:focus,.field textarea:focus,.field select:focus,.filter-input:focus,.filter-select:focus{border-color:var(--gold);box-shadow:0 0 0 3px #c9a45f24}
+.field textarea{min-height:110px;resize:vertical}.toolbar{display:flex;align-items:center;gap:9px;flex-wrap:wrap}
+.btn{background:var(--gold);color:#172235;border:0;border-radius:9px;padding:10px 15px;font-weight:750;cursor:pointer}.btn:hover{filter:brightness(.97)}.btn.secondary{background:#eef1f5;color:#26364b;border:1px solid #dfe5ec}.btn:disabled{opacity:.55;cursor:wait}
+.hidden{display:none!important}.error{color:var(--red)}.grid{display:grid;grid-template-columns:370px minmax(0,1fr);gap:16px;align-items:start}
+.stats{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin:16px 0}.stat{background:#fff;border:1px solid var(--line);border-radius:13px;padding:14px 16px}.stat b{display:block;font-size:25px;line-height:1.2}.stat span{color:var(--muted);font-size:12px;font-weight:650}
+.filters{display:grid;grid-template-columns:minmax(0,1fr) 155px;gap:8px;margin:14px 0}.list-head{display:flex;justify-content:space-between;align-items:center;gap:8px}.item{padding:13px;border:1px solid var(--line);border-radius:11px;margin:9px 0;cursor:pointer;transition:.15s}.item:hover{border-color:#c5a15e;background:#fffdf8}.item.active{border-color:var(--gold);background:#fffaf0;box-shadow:inset 3px 0 var(--gold)}
+.item-head{display:flex;align-items:flex-start;justify-content:space-between;gap:8px}.item b{font-size:14px}.item small{color:var(--muted)}.item-topic{margin:6px 0;color:#46566c}.unread-badge{background:#a83232;color:#fff;border-radius:20px;padding:2px 8px;font-size:11px;font-weight:750;white-space:nowrap}
+.status{display:inline-block;padding:3px 8px;border-radius:20px;background:#edf1f5;color:#536174;font-size:11px;font-weight:750}.status.work{background:#eaf2ff;color:#315b9a}.status.wait{background:#fff4db;color:#8b641b}.status.done{background:#e7f6ed;color:#16794b}
+#unreadTotal{display:inline-block;margin-left:8px;padding:5px 10px;border-radius:20px;background:#edf1f5;color:#536174;font-size:12px;font-weight:750;vertical-align:middle}#unreadTotal.has-unread{background:#fff0ee;color:#a83232}
+.detail-grid{display:grid;grid-template-columns:1fr 1fr;gap:8px}.detail{padding:10px 12px;background:#f7f8fa;border-radius:9px;min-width:0}.detail span{display:block;color:var(--muted);font-size:11px;font-weight:700}.detail b{overflow-wrap:anywhere}
+.msg{background:#f0f3f7;padding:12px 14px;border-radius:12px;margin:10px 0;white-space:pre-wrap;overflow-wrap:anywhere}.msg.client{background:#fff4db}.msg small{display:block;color:var(--muted);font-size:11px;margin-bottom:5px}.msg img,.msg video{display:block;max-width:min(100%,440px);max-height:300px;border-radius:9px;margin-top:10px}.msg a{color:#345b91}
+#chat{margin:14px 0}.empty{padding:24px 12px;text-align:center;color:var(--muted);border:1px dashed #dce2ea;border-radius:11px}.section-title{display:flex;justify-content:space-between;gap:10px;align-items:center}.updated{font-size:11px;color:var(--muted)}.reply-box{border-top:1px solid var(--line);padding-top:14px;margin-top:16px}
+@media(max-width:850px){.grid{grid-template-columns:1fr}.stats{grid-template-columns:repeat(2,minmax(0,1fr))}.wrap{margin:16px auto}.box{padding:16px}}
+@media(max-width:480px){.filters{grid-template-columns:1fr}.detail-grid{grid-template-columns:1fr}.top{padding:14px 16px}.brand{font-size:12px}.stats{gap:8px}.stat{padding:11px}.stat b{font-size:21px}}
+</style></head>
+<body>
+<header class="top"><b class="brand">§ АДВОКАТ · ПАНЕЛЬ УПРАВЛЕНИЯ</b><a href="/">Открыть сайт ↗</a></header>
+<main class="wrap">
+<section id="auth" class="box" style="max-width:460px;margin:50px auto">
+<h1>Вход администратора</h1><p class="sub">Защищённый доступ к обращениям клиентов.</p>
+<form id="login"><label class="field"><span>Пароль администратора</span><input name="password" type="password" required autocomplete="current-password"></label><button class="btn">Войти в панель</button><p id="err" class="error"></p></form>
+</section>
+<section id="panel" class="hidden">
+<div class="box">
+<div class="section-title"><div><h1>Заявки клиентов <span id="unreadTotal">Нет новых сообщений</span></h1><div class="sub">Управление обращениями и перепиской</div></div><div class="toolbar"><span id="updated" class="updated">Данные ещё не загружены</span><button id="refresh" type="button" class="btn secondary">↻ Обновить</button><button id="logout" class="btn secondary">Выйти</button></div></div>
+<div class="stats">
+<div class="stat"><b id="statAll">0</b><span>Всего заявок</span></div>
+<div class="stat"><b id="statNew">0</b><span>Новые сообщения</span></div>
+<div class="stat"><b id="statWork">0</b><span>В работе</span></div>
+<div class="stat"><b id="statDone">0</b><span>Завершено</span></div>
+</div>
+</div>
+<div class="grid">
+<section class="box">
+<div class="list-head"><h2>Обращения</h2><span id="shownCount" class="sub">0</span></div>
+<div class="filters"><input id="search" class="filter-input" type="search" placeholder="Поиск: имя, email, тема, №"><select id="statusFilter" class="filter-select"><option value="">Все статусы</option><option>Новая</option><option>В работе</option><option>Ожидает клиента</option><option>Завершена</option></select></div>
+<div class="toolbar"><button id="filterUnread" type="button" class="btn secondary">Только непрочитанные</button></div>
+<div id="leads"></div>
+</section>
+<section class="box">
+<h2 id="title">Выберите заявку</h2><div id="details" class="muted">Откройте обращение слева, чтобы увидеть данные клиента и переписку.</div>
+<div id="chat"></div>
+<form id="reply" class="hidden reply-box"><label class="field"><span>Ответ клиенту</span><textarea name="body" maxlength="4000" required placeholder="Напишите ответ клиенту…"></textarea></label><label class="field"><span>Статус заявки</span><select name="status"><option>В работе</option><option>Ожидает клиента</option><option>Завершена</option></select></label><button class="btn">Отправить ответ</button><p id="notice" class="sub"></p></form>
+</section>
+</div></section></main>
+<script src="/admin.js"></script>
+</body></html>
