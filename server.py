@@ -343,5 +343,27 @@ class H(BaseHTTPRequestHandler):
             return self.reply(200,{'ok':True})
         return self.reply(404,{'error':'Не найдено'})
 
+class LimitedThreadingHTTPServer(ThreadingHTTPServer):
+    # Bound concurrent request threads so a burst cannot grow memory use without limit.
+    daemon_threads=True
+    request_queue_size=64
+    def __init__(self,*args,**kwargs):
+        self._request_slots=threading.BoundedSemaphore(32)
+        super().__init__(*args,**kwargs)
+    def process_request(self,request,client_address):
+        if not self._request_slots.acquire(blocking=False):
+            self.shutdown_request(request)
+            return
+        try:
+            super().process_request(request,client_address)
+        except Exception:
+            self._request_slots.release()
+            raise
+    def process_request_thread(self,request,client_address):
+        try:
+            super().process_request_thread(request,client_address)
+        finally:
+            self._request_slots.release()
+
 if __name__=='__main__':
-    ThreadingHTTPServer(('0.0.0.0',int(os.getenv('PORT','8000'))),H).serve_forever()
+    LimitedThreadingHTTPServer(('0.0.0.0',int(os.getenv('PORT','8000'))),H).serve_forever()
