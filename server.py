@@ -62,9 +62,21 @@ def rate_ok(key,limit=8,period=300):
         with conn() as c:
             c.execute('BEGIN IMMEDIATE')
             row=c.execute('SELECT hits FROM rate_limits WHERE key=?',(digest,)).fetchone()
-            try: hits=json.loads(row['hits']) if row else []
-            except Exception: hits=[]
-            hits=[int(t) for t in hits if now-int(t)<period]
+            try:
+                stored=json.loads(row['hits']) if row else []
+            except (TypeError, ValueError):
+                stored=[]
+            hits=[]
+            if isinstance(stored,list):
+                for value in stored:
+                    if isinstance(value,bool):
+                        continue
+                    try:
+                        timestamp=int(value)
+                    except (TypeError, ValueError, OverflowError):
+                        continue
+                    if 0<timestamp<=now and now-timestamp<period:
+                        hits.append(timestamp)
             if len(hits)>=limit:
                 c.execute('UPDATE rate_limits SET hits=?,updated=? WHERE key=?',(json.dumps(hits),now,digest)); return False
             hits.append(now)
