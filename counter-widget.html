@@ -1,0 +1,61 @@
+<!-- Счётчик заявок для главной страницы адвокатского сайта.
+     Вставьте этот блок в HTML там, где должен отображаться счётчик.
+     Он ожидает от сервера GET /api/stats с ответом: {"total_leads": 125}. -->
+
+<section class="lead-counter" aria-live="polite">
+  <div class="lead-counter__number" id="total-leads">—</div>
+  <div class="lead-counter__label">Заявок поступило</div>
+</section>
+
+<style>
+  .lead-counter {
+    display: inline-flex;
+    flex-direction: column;
+    gap: 6px;
+    padding: 18px 24px;
+    border: 1px solid rgba(255,255,255,.16);
+    border-radius: 16px;
+    background: rgba(255,255,255,.06);
+    color: inherit;
+    text-align: left;
+  }
+  .lead-counter__number {
+    font-size: clamp(32px, 5vw, 48px);
+    line-height: 1;
+    font-weight: 750;
+    letter-spacing: -.04em;
+    font-variant-numeric: tabular-nums;
+  }
+  .lead-counter__label {
+    font-size: 14px;
+    opacity: .75;
+  }
+</style>
+
+<script>
+(async function loadLeadCounter() {
+  const number = document.getElementById('total-leads');
+  if (!number) return;
+
+  try {
+    const response = await fetch('/api/stats', {
+      method: 'GET',
+      headers: { 'Accept': 'application/json' },
+      cache: 'no-store'
+    });
+    if (!response.ok) throw new Error('Stats endpoint unavailable');
+
+    const data = await response.json();
+    const total = Number(data.total_leads);
+
+    if (!Number.isFinite(total) || total < 0) {
+      throw new Error('Invalid total_leads value');
+    }
+
+    number.textContent = new Intl.NumberFormat('ru-RU').format(total);
+  } catch (error) {
+    number.textContent = '—';
+    console.warn('Не удалось загрузить счётчик заявок:', error);
+  }
+})();
+</script>
