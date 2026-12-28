@@ -14,7 +14,7 @@ ALLOWED_MEDIA={'image/jpeg':'.jpg','image/png':'.png','image/gif':'.gif','image/
 ADMIN_PASSWORD=os.getenv('ADMIN_PASSWORD','')
 if os.getenv('RAILWAY_ENVIRONMENT') and len(ADMIN_PASSWORD)<12:
     raise SystemExit('Set ADMIN_PASSWORD in Railway Variables (at least 12 characters).')
-SESSIONS={}; LOCK=threading.RLock(); RATE={}
+SESSIONS={}; LOCK=threading.RLock(); RATE_CLEAN_AT=0
 
 def conn():
     c=sqlite3.connect(DB,timeout=20); c.row_factory=sqlite3.Row; c.execute('PRAGMA foreign_keys=ON'); return c
@@ -23,7 +23,8 @@ with conn() as c:
     CREATE TABLE IF NOT EXISTS leads(id INTEGER PRIMARY KEY,user_id INTEGER NOT NULL REFERENCES users(id),topic TEXT NOT NULL,message TEXT NOT NULL,status TEXT NOT NULL DEFAULT 'Новая',created INTEGER NOT NULL);
     CREATE TABLE IF NOT EXISTS messages(id INTEGER PRIMARY KEY,lead_id INTEGER NOT NULL REFERENCES leads(id),sender TEXT NOT NULL,body TEXT NOT NULL,created INTEGER NOT NULL,seen INTEGER NOT NULL DEFAULT 0);
     CREATE TABLE IF NOT EXISTS sessions(token TEXT PRIMARY KEY,user_id INTEGER,admin INTEGER NOT NULL DEFAULT 0,csrf TEXT NOT NULL,expires INTEGER NOT NULL);
-    CREATE TABLE IF NOT EXISTS attachments(id TEXT PRIMARY KEY,message_id INTEGER NOT NULL REFERENCES messages(id) ON DELETE CASCADE,filename TEXT NOT NULL,mime TEXT NOT NULL,path TEXT NOT NULL,size INTEGER NOT NULL);''')
+    CREATE TABLE IF NOT EXISTS attachments(id TEXT PRIMARY KEY,message_id INTEGER NOT NULL REFERENCES messages(id) ON DELETE CASCADE,filename TEXT NOT NULL,mime TEXT NOT NULL,path TEXT NOT NULL,size INTEGER NOT NULL);
+    CREATE TABLE IF NOT EXISTS rate_limits(key TEXT PRIMARY KEY,hits TEXT NOT NULL,updated INTEGER NOT NULL);''')
 
 def pw_hash(password,salt): return hashlib.scrypt(password.encode(),salt=salt,n=2**14,r=8,p=1,dklen=32)
 def make_access_code():
@@ -32,15 +33,26 @@ def make_access_code():
     return '-'.join(raw[i:i+4] for i in range(0,len(raw),4))
 def clean(s,n): return str(s or '').strip()[:n]
 def rate_ok(key,limit=8,period=300):
-    now=time.time()
-    # Keep the in-memory limiter bounded during long-running traffic.
-    if len(RATE)>10000:
-        for k,v in list(RATE.items()):
-            if not v or now-v[-1]>900: RATE.pop(k,None)
-        if len(RATE)>10000: RATE.clear()
-    a=[t for t in RATE.get(key,[]) if now-t<period]
-    if len(a)>=limit: RATE[key]=a; return False
-    a.append(now); RATE[key]=a; return True
+    # Persist counters in SQLite so limits survive restarts and are shared by workers using the same volume.
+    global RATE_CLEAN_AT
+    now=int(time.time()); digest=hashlib.sha256(str(key).encode()).hexdigest()
+    try:
+        with conn() as c:
+            c.execute('BEGIN IMMEDIATE')
+            row=c.execute('SELECT hits FROM rate_limits WHERE key=?',(digest,)).fetchone()
+            try: hits=json.loads(row['hits']) if row else []
+            except Exception: hits=[]
+            hits=[int(t) for t in hits if now-int(t)<period]
+            if len(hits)>=limit:
+                c.execute('UPDATE rate_limits SET hits=?,updated=? WHERE key=?',(json.dumps(hits),now,digest)); return False
+            hits.append(now)
+            c.execute('INSERT INTO rate_limits(key,hits,updated) VALUES(?,?,?) ON CONFLICT(key) DO UPDATE SET hits=excluded.hits,updated=excluded.updated',(digest,json.dumps(hits),now))
+            if now-RATE_CLEAN_AT>300:
+                c.execute('DELETE FROM rate_limits WHERE updated<?',(now-86400,)); RATE_CLEAN_AT=now
+            return True
+    except sqlite3.Error:
+        # Fail closed if the limiter database is unavailable.
+        return False
 
 class H(BaseHTTPRequestHandler):
     server_version='CabinetServer'
@@ -48,23 +60,29 @@ class H(BaseHTTPRequestHandler):
     def reply(self,status,obj,ctype='application/json; charset=utf-8',cookie=None):
         b=obj if isinstance(obj,bytes) else json.dumps(obj,ensure_ascii=False).encode()
         self.send_response(status); self.send_header('Content-Type',ctype); self.send_header('Content-Length',str(len(b)))
-        self.send_header('X-Content-Type-Options','nosniff'); self.send_header('X-Frame-Options','DENY'); self.send_header('Referrer-Policy','same-origin'); self.send_header('Permissions-Policy','camera=(), microphone=(), geolocation=()'); self.send_header('X-Permitted-Cross-Domain-Policies','none'); self.send_header('Cross-Origin-Resource-Policy','same-origin'); self.send_header('Cache-Control','no-store')
+        self.send_header('X-Content-Type-Options','nosniff'); self.send_header('X-Frame-Options','DENY'); self.send_header('Referrer-Policy','same-origin'); self.send_header('Permissions-Policy','camera=(), microphone=(), geolocation=()'); self.send_header('X-Permitted-Cross-Domain-Policies','none'); self.send_header('Cross-Origin-Resource-Policy','same-origin'); self.send_header('Cross-Origin-Opener-Policy','same-origin'); self.send_header('Cache-Control','no-store')
         if self.headers.get('X-Forwarded-Proto')=='https' or os.getenv('RAILWAY_ENVIRONMENT'): self.send_header('Strict-Transport-Security','max-age=31536000; includeSubDomains')
         home=urlparse(self.path).path=='/'
         styles=' https://fonts.googleapis.com' if home else ''
         scripts=' https://cdnjs.cloudflare.com https://cdn.jsdelivr.net' if home else ''
         fonts="font-src 'self' https://fonts.gstatic.com; " if home else ''
-        self.send_header('Content-Security-Policy',f"default-src 'self'; img-src 'self' data:; {fonts}style-src 'self' 'unsafe-inline'{styles}; script-src 'self' 'unsafe-inline'{scripts}; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'")
+        self.send_header('Content-Security-Policy',f"default-src 'self'; object-src 'none'; frame-src 'none'; img-src 'self' data:; media-src 'self' blob:; {fonts}style-src 'self' 'unsafe-inline'{styles}; script-src 'self' 'unsafe-inline'{scripts}; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'")
         if cookie: self.send_header('Set-Cookie',cookie)
         self.end_headers(); self.wfile.write(b)
+    def setup(self):
+        super().setup()
+        self.connection.settimeout(15)
     def body(self):
+        if self.headers.get('Transfer-Encoding'): raise ValueError('Transfer-Encoding не поддерживается')
         raw_length=self.headers.get('Content-Length','0')
         if not raw_length.isdigit(): raise ValueError('Некорректный размер запроса')
         n=int(raw_length)
         limit=29*1024*1024 if urlparse(self.path).path=='/api/messages' else 20000
         if n>limit: raise ValueError('Запрос слишком большой')
         if n and 'application/json' not in self.headers.get('Content-Type','').lower(): raise ValueError('Ожидался JSON')
-        return json.loads(self.rfile.read(n) or b'{}')
+        data=json.loads(self.rfile.read(n) or b'{}')
+        if not isinstance(data,dict): raise ValueError('Ожидался JSON-объект')
+        return data
     def session(self):
         token=''
         for part in self.headers.get('Cookie','').split(';'):
@@ -87,16 +105,24 @@ class H(BaseHTTPRequestHandler):
         if not s or (admin and not s['admin']): self.reply(401,{'error':'Требуется вход'}); return None
         return s
     def create_session(self,user_id=None,admin=False,remember=False):
-        token=secrets.token_urlsafe(36); csrf=secrets.token_urlsafe(24); days=30 if remember else 7; expires=int(time.time()+86400*days); data={'user_id':user_id,'admin':admin,'csrf':csrf,'expires':expires}
+        token=secrets.token_urlsafe(36); csrf=secrets.token_urlsafe(24); lifetime=8*3600 if admin else 86400*(30 if remember else 7); expires=int(time.time()+lifetime); data={'user_id':user_id,'admin':admin,'csrf':csrf,'expires':expires}
         with conn() as c:c.execute('INSERT INTO sessions(token,user_id,admin,csrf,expires) VALUES(?,?,?,?,?)',(token,user_id,int(admin),csrf,expires))
         with LOCK:SESSIONS[token]=data
         secure='; Secure' if self.headers.get('X-Forwarded-Proto')=='https' or os.getenv('RAILWAY_ENVIRONMENT') else ''
-        return data, f'cabinet_session={token}; HttpOnly; SameSite=Lax; Path=/; Max-Age={days*86400}{secure}'
+        return data, f'cabinet_session={token}; HttpOnly; SameSite=Lax; Path=/; Max-Age={lifetime}{secure}'
     def check_csrf(self,s,d):
+        origin=self.headers.get('Origin')
+        if origin and urlparse(origin).netloc.lower()!=self.headers.get('Host','').lower():
+            self.reply(403,{'error':'Запрос с другого сайта запрещён'}); return False
+        if self.headers.get('Sec-Fetch-Site','').lower()=='cross-site':
+            self.reply(403,{'error':'Межсайтовый запрос запрещён'}); return False
         if not hmac.compare_digest(str(d.get('csrf','')),s['csrf']): self.reply(403,{'error':'Обновите страницу и повторите действие'}); return False
         return True
     def do_GET(self):
         path=urlparse(self.path).path
+        if path.startswith('/api/'):
+            cap,period=(120,60) if path=='/api/attachment' else (60,60)
+            if not rate_ok('get:'+self.client_address[0]+':'+path,limit=cap,period=period):return self.reply(429,{'error':'Слишком много запросов. Попробуйте позже.'})
         files={'/':'index.html','/account':'account.html','/admin':'admin.html','/account.html':'account.html','/admin.html':'admin.html','/client.js':'client.js','/admin.js':'admin.js'}
         if path in files:
             f=ROOT/files[path]
@@ -176,7 +202,8 @@ class H(BaseHTTPRequestHandler):
                 if p.strip().startswith('cabinet_session='):token=p.strip().split('=',1)[1]
             with LOCK:SESSIONS.pop(token,None)
             with conn() as c:c.execute('DELETE FROM sessions WHERE token=?',(token,))
-            return self.reply(200,{'ok':True},cookie='cabinet_session=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0')
+            secure='; Secure' if self.headers.get('X-Forwarded-Proto')=='https' or os.getenv('RAILWAY_ENVIRONMENT') else ''
+            return self.reply(200,{'ok':True},cookie='cabinet_session=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0'+secure)
         if path=='/api/leads':
             s=self.require();
             if not s:return
@@ -232,6 +259,7 @@ class H(BaseHTTPRequestHandler):
             try:lead=int(d.get('lead_id',0))
             except:return self.reply(400,{'error':'Некорректная заявка'})
             body=clean(d.get('body'),4000);status=clean(d.get('status','В работе'),40)
+            if status not in ('В работе','Ожидает клиента','Завершена'):return self.reply(400,{'error':'Недопустимый статус заявки'})
             if not body:return self.reply(400,{'error':'Введите ответ'})
             with conn() as c:
                 if not c.execute('SELECT id FROM leads WHERE id=?',(lead,)).fetchone():return self.reply(404,{'error':'Заявка не найдена'})
