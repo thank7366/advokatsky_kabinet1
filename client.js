@@ -1,15 +1,65 @@
 let csrf='',leads=[],messages=[],selected=0;
-const $=id=>document.getElementById(id);async function api(url,data){const r=await fetch(url,{method:data?'POST':'GET',headers:data?{'Content-Type':'application/json'}:{},body:data?JSON.stringify(data):undefined});const j=await r.json();if(!r.ok)throw Error(j.error||'Ошибка');return j}
+const unreadByLead=new Set();
+let knownAdminMessageIds=new Set(),firstRefresh=true,toastTimer=0;
+const $=id=>document.getElementById(id);
+async function api(url,data){const r=await fetch(url,{method:data?'POST':'GET',headers:data?{'Content-Type':'application/json'}:{},body:data?JSON.stringify(data):undefined});const j=await r.json();if(!r.ok)throw Error(j.error||'Ошибка');return j}
+function installNotice(){
+  if($('replyNotice'))return;
+  const style=document.createElement('style');
+  style.textContent='#replyNotice{position:fixed;z-index:50;right:20px;bottom:20px;max-width:min(420px,calc(100vw - 40px));padding:16px 18px;border:1px solid #d8b46a88;border-radius:12px;background:#101827;color:#fff;box-shadow:0 16px 50px #0008;display:none;cursor:pointer}#replyNotice strong{display:block;color:#d8b46a;margin-bottom:4px}#replyNotice.show{display:block;animation:replyIn .25s ease-out}@keyframes replyIn{from{opacity:0;transform:translateY(10px)}to{opacity:1;transform:none}}.unreadMark{display:inline-block;margin-left:6px;padding:2px 7px;border-radius:20px;background:#d8b46a;color:#172235;font-size:11px;font-weight:700}';
+  document.head.append(style);
+  const notice=document.createElement('button');
+  notice.type='button';notice.id='replyNotice';notice.setAttribute('aria-live','polite');
+  notice.innerHTML='<strong>Новый ответ адвоката</strong><span></span>';
+  notice.onclick=()=>{const id=Number(notice.dataset.lead);if(id){selected=id;renderLeads();renderChat();$('chatTitle').scrollIntoView({behavior:'smooth',block:'center'})}hideNotice()};
+  document.body.append(notice);
+}
+function showNotice(leadId,body){
+  installNotice();const n=$('replyNotice');n.dataset.lead=leadId;
+  n.querySelector('span').textContent='Заявка №'+leadId+': '+String(body).slice(0,120)+(String(body).length>120?'…':'');
+  n.classList.add('show');clearTimeout(toastTimer);toastTimer=setTimeout(hideNotice,9000);
+}
+function hideNotice(){const n=$('replyNotice');if(n)n.classList.remove('show')}
 function show(mode){$('login').classList.toggle('hidden',mode!=='login');$('register').classList.toggle('hidden',mode!=='register');$('showLogin').classList.toggle('alt',mode!=='login');$('showReg').classList.toggle('alt',mode!=='register');$('authError').textContent=''}
 $('showLogin').onclick=()=>show('login');$('showReg').onclick=()=>show('register');
-async function enter(){const me=await api('/api/me');if(!me.authenticated||me.admin)return;csrf=me.csrf;$('auth').classList.add('hidden');$('cabinet').classList.remove('hidden');$('welcome').textContent=`Здравствуйте, ${me.user.name}. Здесь находятся ваши заявки и ответы.`;await refresh();const pending=sessionStorage.getItem('pendingLead');if(pending){sessionStorage.removeItem('pendingLead');try{const d=JSON.parse(pending);await api('/api/leads',{topic:d.topic,message:`Имя: ${d.name}\nКонтакт: ${d.contact}\n\n${d.message||'Прошу связаться со мной.'}`,csrf});$('leadNotice').textContent='Заявка с главной страницы отправлена.';await refresh()}catch(e){$('leadNotice').textContent=e.message}}}
-async function refresh(){const d=await api('/api/client');leads=d.leads;messages=d.messages;renderLeads();if(selected)renderChat()}
-function renderLeads(){$('leadList').innerHTML='';if(!leads.length){$('leadList').textContent='Заявок пока нет.';return}leads.forEach(l=>{const el=document.createElement('div');el.className='lead'+(selected===l.id?' active':'');el.innerHTML=`<b>Заявка №${l.id}</b><br>${esc(l.topic)}<br><small>${esc(l.status)}</small>`;el.onclick=()=>{selected=l.id;renderLeads();renderChat()};$('leadList').append(el)})}
-function renderChat(){const l=leads.find(x=>x.id===selected);if(!l)return;$('chatTitle').textContent=`Заявка №${l.id} · ${l.topic} · ${l.status}`;$('chat').innerHTML='';messages.filter(m=>m.lead_id===selected).forEach(m=>{const e=document.createElement('div');e.className='msg '+(m.sender==='admin'?'admin':'');e.innerHTML=`<small>${m.sender==='admin'?'Адвокатский кабинет':'Вы'} · ${new Date(m.created*1000).toLocaleString()}</small><div>${esc(m.body)}</div>`;$('chat').append(e)});$('sendMessage').classList.remove('hidden')}
+async function enter(){const me=await api('/api/me');if(!me.authenticated||me.admin)return;csrf=me.csrf;$('auth').classList.add('hidden');$('cabinet').classList.remove('hidden');$('welcome').textContent=`Здравствуйте, ${me.user.name}. Здесь находятся ваши заявки и ответы.`;await refresh(false);const pending=sessionStorage.getItem('pendingLead');if(pending){sessionStorage.removeItem('pendingLead');try{const d=JSON.parse(pending);await api('/api/leads',{topic:d.topic,message:`Имя: ${d.name}\nКонтакт: ${d.contact}\n\n${d.message||'Прошу связаться со мной.'}`,csrf});$('leadNotice').textContent='Заявка с главной страницы отправлена.';await refresh(false)}catch(e){$('leadNotice').textContent=e.message}}}
+async function refresh(detect=true){
+  const d=await api('/api/client');leads=d.leads;messages=d.messages;
+  const adminMessages=messages.filter(m=>m.sender==='admin');
+  if(firstRefresh){knownAdminMessageIds=new Set(adminMessages.map(m=>m.id));firstRefresh=false}
+  else if(detect){
+    const fresh=adminMessages.filter(m=>!knownAdminMessageIds.has(m.id));
+    fresh.forEach(m=>{unreadByLead.add(m.lead_id);showNotice(m.lead_id,m.body)});
+    adminMessages.forEach(m=>knownAdminMessageIds.add(m.id));
+  }
+  renderLeads();if(selected)renderChat();
+}
+function renderLeads(){
+  $('leadList').innerHTML='';
+  if(!leads.length){$('leadList').textContent='Заявок пока нет.';return}
+  leads.forEach(l=>{
+    const el=document.createElement('div');el.className='lead'+(selected===l.id?' active':'');
+    el.innerHTML=`<b>Заявка №${l.id}</b>${unreadByLead.has(l.id)?' <span class="unreadMark">Новый ответ</span>':''}<br>${esc(l.topic)}<br><small>${esc(l.status)}</small>`;
+    el.onclick=()=>{selected=l.id;unreadByLead.delete(l.id);renderLeads();renderChat()};
+    $('leadList').append(el);
+  });
+}
+function renderChat(){
+  const l=leads.find(x=>x.id===selected);if(!l)return;
+  unreadByLead.delete(l.id);renderLeads();
+  $('chatTitle').textContent=`Заявка №${l.id} · ${l.topic} · ${l.status}`;$('chat').innerHTML='';
+  messages.filter(m=>m.lead_id===selected).forEach(m=>{
+    const e=document.createElement('div');e.className='msg '+(m.sender==='admin'?'admin':'');
+    e.innerHTML=`<small>${m.sender==='admin'?'Адвокатский кабинет':'Вы'} · ${new Date(m.created*1000).toLocaleString()}</small><div>${esc(m.body)}</div>`;
+    $('chat').append(e);
+  });
+  $('sendMessage').classList.remove('hidden');
+}
 function esc(s){return String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
 $('login').onsubmit=async e=>{e.preventDefault();try{const d=Object.fromEntries(new FormData(e.target));await api('/api/login',d);await enter()}catch(x){$('authError').textContent=x.message}};
 $('register').onsubmit=async e=>{e.preventDefault();try{const d=Object.fromEntries(new FormData(e.target));await api('/api/register',d);await enter()}catch(x){$('authError').textContent=x.message}};
-$('newLead').onsubmit=async e=>{e.preventDefault();try{const d=Object.fromEntries(new FormData(e.target));await api('/api/leads',{...d,csrf});e.target.reset();$('leadNotice').textContent='Заявка отправлена.';await refresh()}catch(x){$('leadNotice').textContent=x.message}};
-$('sendMessage').onsubmit=async e=>{e.preventDefault();try{const d=Object.fromEntries(new FormData(e.target));await api('/api/messages',{...d,lead_id:selected,csrf});e.target.reset();$('chatNotice').textContent='Сообщение отправлено.';await refresh()}catch(x){$('chatNotice').textContent=x.message}};
+$('newLead').onsubmit=async e=>{e.preventDefault();try{const d=Object.fromEntries(new FormData(e.target));await api('/api/leads',{...d,csrf});e.target.reset();$('leadNotice').textContent='Заявка отправлена.';await refresh(false)}catch(x){$('leadNotice').textContent=x.message}};
+$('sendMessage').onsubmit=async e=>{e.preventDefault();try{const d=Object.fromEntries(new FormData(e.target));await api('/api/messages',{...d,lead_id:selected,csrf});e.target.reset();$('chatNotice').textContent='Сообщение отправлено.';await refresh(false)}catch(x){$('chatNotice').textContent=x.message}};
 $('logout').onclick=async()=>{await api('/api/logout',{csrf});location.reload()};
-(async()=>{try{await enter()}catch(e){}})();setInterval(()=>{if(!$('cabinet').classList.contains('hidden'))refresh().catch(()=>{})},12000);
+(async()=>{try{await enter()}catch(e){}})();
+setInterval(()=>{if(!$('cabinet').classList.contains('hidden'))refresh().catch(()=>{})},12000);
