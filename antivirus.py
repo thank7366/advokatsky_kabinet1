@@ -1,6 +1,8 @@
 """Defensive site scanner for the existing Python/SQLite cabinet."""
 import hashlib
 import json
+import smtplib
+from email.message import EmailMessage
 import os
 import re
 import shutil
@@ -206,11 +208,64 @@ def run_scan(db_path, root, data_dir, uploads, mode, run_id):
                         c.execute("UPDATE av_runs SET findings=(SELECT COUNT(*) FROM av_findings WHERE run_id=?) WHERE id=?", (run_id,run_id))
             except (OSError, subprocess.TimeoutExpired, ValueError):
                 pass
+        send_alert(db_path, run_id)
     except Exception as exc:
         with connect(db_path) as c:
             c.execute("UPDATE av_runs SET status='error',finished=? WHERE id=?", (int(time.time()), run_id))
     finally:
         SCAN_LOCK.release()
+
+def send_alert(db_path, run_id):
+    recipient = os.getenv("AV_ALERT_EMAIL", "").strip()
+    host = os.getenv("SMTP_HOST", "").strip()
+    if not recipient or not host:
+        return
+    try:
+        with connect(db_path) as c:
+            run = c.execute("SELECT mode,findings,started FROM av_runs WHERE id=?", (run_id,)).fetchone()
+            rows = c.execute("SELECT file_path,reason,severity FROM av_findings WHERE run_id=? AND severity IN ('critical','high') LIMIT 30", (run_id,)).fetchall()
+        if not run or not rows:
+            return
+        msg = EmailMessage()
+        msg["Subject"] = "Угроза обнаружена: проверка сайта"
+        msg["From"] = os.getenv("SMTP_FROM", os.getenv("SMTP_USER", recipient))
+        msg["To"] = recipient
+        msg.set_content("Антивирус сайта обнаружил подозрительные элементы.\n\n" + "\n".join(f"{x['severity']}: {x['file_path']} — {x['reason']}" for x in rows) + "\n\nПроверьте отчёт в админ-панели.")
+        port = int(os.getenv("SMTP_PORT", "587"))
+        with smtplib.SMTP_SSL(host, port, timeout=15) if os.getenv("SMTP_USE_SSL") == "1" else smtplib.SMTP(host, port, timeout=15) as smtp:
+            if os.getenv("SMTP_USE_SSL") != "1":
+                smtp.starttls()
+            user, password = os.getenv("SMTP_USER", ""), os.getenv("SMTP_PASSWORD", "")
+            if user:
+                smtp.login(user, password)
+            smtp.send_message(msg)
+    except Exception:
+        # Email failure must never fail or roll back the scan.
+        pass
+
+def scheduler_loop(db_path, root, data_dir, uploads):
+    while True:
+        time.sleep(60)
+        try:
+            init_db(db_path)
+            with connect(db_path) as c:
+                row = c.execute("SELECT value FROM av_settings WHERE key='schedule_hours'").fetchone()
+                nxt = c.execute("SELECT value FROM av_settings WHERE key='next_run'").fetchone()
+            hours = int(row["value"]) if row else 0
+            next_run = int(nxt["value"]) if nxt else 0
+            if hours > 0 and int(time.time()) >= next_run:
+                with connect(db_path) as c:
+                    active = c.execute("SELECT 1 FROM av_runs WHERE status IN ('queued','running') LIMIT 1").fetchone()
+                    if not active:
+                        c.execute("INSERT OR REPLACE INTO av_settings(key,value) VALUES('next_run',?)", (str(int(time.time()) + hours * 3600),))
+                        start_scan(db_path, root, data_dir, uploads, "full")
+        except Exception:
+            pass
+
+def start_scheduler(db_path, root, data_dir, uploads):
+    thread = threading.Thread(target=scheduler_loop, args=(db_path,root,data_dir,uploads), daemon=True)
+    thread.start()
+    return thread
 
 def start_scan(db_path, root, data_dir, uploads, mode):
     if mode not in ("quick", "full"):
