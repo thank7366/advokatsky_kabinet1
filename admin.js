@@ -85,6 +85,9 @@ async function loadAntivirus(){
  try{
   const d=await api('/api/admin/antivirus');
   const latest=(d.runs||[])[0];
+  if(document.activeElement!==$('avInterval'))$('avInterval').value=d.settings?.schedule_hours||'0';
+  if(document.activeElement!==$('avEmail'))$('avEmail').value=d.settings?.alert_email||'';
+  $('avSettingsNote').textContent=d.alert_email_configured?'SMTP настроен на сервере; уведомления будут отправляться при угрозах.':'SMTP ещё не настроен: добавь SMTP_HOST, SMTP_PORT, SMTP_USER, SMTP_PASSWORD и SMTP_FROM в Railway Variables.';
   const state=$('avState');
   if(latest){
    state.textContent=latest.status==='running'||latest.status==='queued'?'Проверка выполняется':latest.status==='completed'?'Завершена':latest.status;
@@ -127,3 +130,13 @@ async function startAntivirus(mode){
 $('avQuick').onclick=()=>startAntivirus('quick');
 $('avFull').onclick=()=>startAntivirus('full');
 $('avRefresh').onclick=()=>loadAntivirus();
+
+$('avSaveSettings').onclick=async()=>{
+ const b=$('avSaveSettings');b.disabled=true;
+ try{
+  const result=await api('/api/admin/antivirus/settings',{interval_hours:Number($('avInterval').value),email:$('avEmail').value.trim(),csrf});
+  $('avSettingsNote').textContent=result.message;
+  await loadAntivirus();
+ }catch(e){$('avSettingsNote').textContent=e.message}
+ finally{b.disabled=false}
+};
