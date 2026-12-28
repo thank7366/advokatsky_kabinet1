@@ -95,7 +95,7 @@ public class WatcherEntity extends PathfinderMob {
         double best = Double.MAX_VALUE;
         for (BlockPos pos : BlockPos.betweenClosed(center.offset(-9, -3, -9), center.offset(9, 3, 9))) {
             if (level().getBlockState(pos).getBlock() instanceof DoorBlock) {
-                double d = pos.distToCenterSqr(target.position());
+                double d = pos.distToCenterSqr(target.getX(), target.getY(), target.getZ());
                 if (d < best && d > 4.0) { best = d; chosen = pos.immutable(); }
             }
         }
