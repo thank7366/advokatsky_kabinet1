@@ -1,4 +1,4 @@
-let csrf='',leads=[],messages=[],selected=0;
+let csrf='',leads=[],messages=[],history=[],selected=0;
 const unreadByLead=new Set();
 let knownAdminMessageIds=new Set(),firstRefresh=true,toastTimer=0;
 const $=id=>document.getElementById(id);
@@ -27,7 +27,7 @@ $('copyKey').onclick=async()=>{try{await navigator.clipboard.writeText($('keyCod
 $('hideKey').onclick=()=>{$('keyPanel').classList.add('hidden')};
 async function enter(){const me=await api('/api/me');if(!me.authenticated||me.admin)return;csrf=me.csrf;$('auth').classList.add('hidden');$('cabinet').classList.remove('hidden');$('welcome').textContent=`Здравствуйте, ${me.user.name}. Здесь находятся ваши заявки и ответы.`;await refresh(false);const pending=sessionStorage.getItem('pendingLead');if(pending){sessionStorage.removeItem('pendingLead');try{const d=JSON.parse(pending);await api('/api/leads',{topic:d.topic,message:`Имя: ${d.name}\nКонтакт: ${d.contact}\n\n${d.message||'Прошу связаться со мной.'}`,csrf});$('leadNotice').textContent='Заявка с главной страницы отправлена.';await refresh(false)}catch(e){$('leadNotice').textContent=e.message}}}
 async function refresh(detect=true){
-  const d=await api('/api/client');leads=d.leads;messages=d.messages;
+  const d=await api('/api/client');leads=d.leads;messages=d.messages;history=d.history||[];
   const adminMessages=messages.filter(m=>m.sender==='admin');
   if(firstRefresh){knownAdminMessageIds=new Set(adminMessages.map(m=>m.id));firstRefresh=false}
   else if(detect){
@@ -51,6 +51,7 @@ function renderChat(){
   const l=leads.find(x=>x.id===selected);if(!l)return;
   unreadByLead.delete(l.id);renderLeads();
   $('chatTitle').textContent=`Заявка №${l.id} · ${l.topic} · ${l.status}`;$('chat').innerHTML='';
+  const events=history.filter(h=>h.lead_id===selected);const timeline=document.createElement('div');timeline.className='status-timeline';timeline.innerHTML='<b>История статуса</b>'+(events.length?events.map(h=>'<div class="status-event"><span>'+esc(h.old_status||'Создана')+' → '+esc(h.new_status)+'</span><small>'+new Date(h.created*1000).toLocaleString('ru-RU')+'</small></div>').join(''):'<small>Изменений пока нет.</small>');$('chat').append(timeline);
   messages.filter(m=>m.lead_id===selected).forEach(m=>{
     const e=document.createElement('div');e.className='msg '+(m.sender==='admin'?'admin':'');
     const media=m.attachment_id?(m.attachment_mime&&m.attachment_mime.startsWith('video/')?'<video controls preload="metadata" src="/api/attachment?id='+encodeURIComponent(m.attachment_id)+'"></video>':'<a target="_blank" rel="noopener" href="/api/attachment?id='+encodeURIComponent(m.attachment_id)+'"><img loading="lazy" src="/api/attachment?id='+encodeURIComponent(m.attachment_id)+'" alt="Вложение"></a><div><a target="_blank" rel="noopener" href="/api/attachment?id='+encodeURIComponent(m.attachment_id)+'">'+esc(m.attachment_name||'Открыть файл')+'</a></div>'):'';
