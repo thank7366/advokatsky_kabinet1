@@ -68,7 +68,7 @@ async function openLead(id){
  try{await api('/api/admin/seen',{lead_id:id,csrf});await load()}
  catch(e){render();$('notice').textContent=e.message}
 }
-$('login').onsubmit=async e=>{e.preventDefault();try{const d=await api('/api/admin/login',Object.fromEntries(new FormData(e.target)));csrf=d.csrf;$('auth').classList.add('hidden');$('panel').classList.remove('hidden');await load();await loadAntivirus()}catch(x){$('err').textContent=x.message}};
+$('login').onsubmit=async e=>{e.preventDefault();try{const d=await api('/api/admin/login',Object.fromEntries(new FormData(e.target)));csrf=d.csrf;$('auth').classList.add('hidden');$('panel').classList.remove('hidden');await load()}catch(x){$('err').textContent=x.message}};
 $('reply').onsubmit=async e=>{e.preventDefault();const button=e.target.querySelector('button');button.disabled=true;try{const d=Object.fromEntries(new FormData(e.target));await api('/api/admin/reply',{...d,lead_id:selected,csrf});$('notice').textContent='Ответ отправлен клиенту.';e.target.elements.body.value='';await load()}catch(x){$('notice').textContent=x.message}finally{button.disabled=false}};
 $('filterUnread').onclick=()=>{onlyUnread=!onlyUnread;render()};
 $('search').oninput=render;$('statusFilter').onchange=render;
@@ -80,63 +80,3 @@ $('settingsToggle').onclick=()=>{$('settingsPanel').classList.toggle('hidden');i
 $('settingsClose').onclick=()=>$('settingsPanel').classList.add('hidden');
 addEventListener('online',()=>updateSettings(!!lastLoadedAt));addEventListener('offline',()=>updateSettings(false,'Нет соединения'));
 
-let avBusy=false,avTimer=null;
-async function loadAntivirus(){
- try{
-  const d=await api('/api/admin/antivirus');
-  const latest=(d.runs||[])[0];
-  if(document.activeElement!==$('avInterval'))$('avInterval').value=d.settings?.schedule_hours||'0';
-  if(document.activeElement!==$('avEmail'))$('avEmail').value=d.settings?.alert_email||'';
-  $('avSettingsNote').textContent=d.alert_email_configured?'SMTP настроен на сервере; уведомления будут отправляться при угрозах.':'SMTP ещё не настроен: добавь SMTP_HOST, SMTP_PORT, SMTP_USER, SMTP_PASSWORD и SMTP_FROM в Railway Variables.';
-  const state=$('avState');
-  if(latest){
-   state.textContent=latest.status==='running'||latest.status==='queued'?'Проверка выполняется':latest.status==='completed'?'Завершена':latest.status;
-   $('avProgress').style.width=(latest.progress||0)+'%';
-   $('avProgressPct').textContent=(latest.progress||0)+'%';
-   $('avProgressText').textContent=latest.status==='completed'?'Найдено: '+latest.findings:latest.status==='running'?'Проверяется '+latest.progress+'%':'Последняя проверка: '+latest.mode;
-   avBusy=latest.status==='running'||latest.status==='queued';
-  }else{$('avProgressText').textContent='Проверка не запускалась';}
-  $('avCritical').textContent=d.counts?.critical||0;$('avHigh').textContent=d.counts?.high||0;$('avMedium').textContent=d.counts?.medium||0;$('avLow').textContent=d.counts?.low||0;
-  $('avEngines').textContent='ClamAV: '+(d.engines.clamav?'доступен':'не установлен')+' · YARA: '+(d.engines.yara?'доступен':'нет движка или rules.yar')+' · pip-audit: '+(d.engines.pip_audit?'доступен':'не установлен');
-  const wrap=$('avFindings');wrap.replaceChildren();
-  if(!d.findings.length){const empty=document.createElement('div');empty.className='empty';empty.textContent='Открытых находок нет. Учитывай: это не гарантия отсутствия угроз.';wrap.append(empty)}
-  for(const f of d.findings){
-   const card=document.createElement('div');card.className='status-timeline';
-   const head=document.createElement('div');head.className='toolbar';
-   const name=document.createElement('b');name.textContent=f.file_path;
-   const sev=document.createElement('span');sev.className='status';sev.textContent=f.severity.toUpperCase();
-   head.append(name,sev);card.append(head);
-   const why=document.createElement('p');why.textContent=f.reason;why.style.margin='8px 0';card.append(why);
-   const code=document.createElement('pre');code.textContent=f.snippet||'';code.style.cssText='white-space:pre-wrap;overflow-wrap:anywhere;background:#0004;padding:9px;border-radius:4px;color:#cbd2d9;font-size:12px';card.append(code);
-   const actions=document.createElement('div');actions.className='toolbar';
-   const addAction=(label,action)=>{const b=document.createElement('button');b.type='button';b.className='btn secondary';b.textContent=label;b.onclick=async()=>{b.disabled=true;try{await api('/api/admin/antivirus/action',{finding_id:f.id,action,csrf});await loadAntivirus()}catch(e){alert(e.message)}finally{b.disabled=false}};actions.append(b)};
-   if(f.status==='open'&&!f.file_path.startsWith('SQLite:')&&f.file_path!=='SHA-256 baseline')addAction('В карантин','quarantine');
-   if(f.status==='quarantined')addAction('Восстановить','restore');
-   if(f.status==='open')addAction('Ложное срабатывание','false_positive');
-   card.append(actions);wrap.append(card);
-  }
-  $('avRuns').replaceChildren();
-  if(!d.runs.length){$('avRuns').textContent='Проверок пока нет.'}
-  d.runs.forEach(run=>{const line=document.createElement('div');line.className='status-event';const left=document.createElement('span');left.textContent=(run.mode==='full'?'Полная':'Быстрая')+' · '+run.status+' · находок: '+run.findings;const right=document.createElement('small');right.textContent=new Date(run.started*1000).toLocaleString('ru-RU');line.append(left,right);$('avRuns').append(line)});
-  if(avBusy&&!avTimer)avTimer=setInterval(()=>loadAntivirus(),2500);
-  if(!avBusy&&avTimer){clearInterval(avTimer);avTimer=null}
- }catch(e){$('avState').textContent='Ошибка загрузки';$('avProgressText').textContent=e.message}
-}
-async function startAntivirus(mode){
- if(avBusy)return;
- const b=mode==='full'?$('avFull'):$('avQuick');b.disabled=true;
- try{await api('/api/admin/antivirus/start',{mode,csrf});$('avState').textContent='Запущена';avBusy=true;await loadAntivirus()}catch(e){$('avProgressText').textContent=e.message}finally{b.disabled=false}
-}
-$('avQuick').onclick=()=>startAntivirus('quick');
-$('avFull').onclick=()=>startAntivirus('full');
-$('avRefresh').onclick=()=>loadAntivirus();
-
-$('avSaveSettings').onclick=async()=>{
- const b=$('avSaveSettings');b.disabled=true;
- try{
-  const result=await api('/api/admin/antivirus/settings',{interval_hours:Number($('avInterval').value),email:$('avEmail').value.trim(),csrf});
-  $('avSettingsNote').textContent=result.message;
-  await loadAntivirus();
- }catch(e){$('avSettingsNote').textContent=e.message}
- finally{b.disabled=false}
-};
