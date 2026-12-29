@@ -506,7 +506,7 @@ class H(BaseHTTPRequestHandler):
             if not rate_ok('recovery-email:'+hashlib.sha256(email.encode()).hexdigest(),limit=3,period=3600):
                 return self.reply(429,{'error':'Заявки с этого email можно отправлять не чаще трёх раз в час.'})
             with conn() as c:
-                user=c.execute('SELECT id,name,banned,archived FROM users WHERE email=? AND contact=?',(email,contact)).fetchone()
+                user=c.execute('SELECT id,name,banned,archived FROM users WHERE email=?',(email,)).fetchone()
                 if not user:return self.reply(200,{'ok':True,'ticket':secrets.token_urlsafe(36),'message':'Если данные совпадают с аккаунтом, заявка будет доступна администратору.'})
                 ticket=secrets.token_urlsafe(36)
                 now=int(time.time())
