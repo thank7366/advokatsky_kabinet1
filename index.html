@@ -113,7 +113,7 @@ addEventListener("scroll",()=>{$("#prog").style.transform=`scaleY(${scrollY/(doc
 $("#copy").onclick=async e=>{try{await navigator.clipboard.writeText("+79065877777");e.target.textContent="Номер скопирован"}catch{e.target.textContent="Скопируйте: +7 906 587-77-77"}};
 $("#securityToggle").onclick=e=>{const p=$("#securityNotice"),show=p.hidden;p.hidden=!show;e.currentTarget.setAttribute("aria-expanded",String(show));};
 $("#f").onsubmit=async e=>{e.preventDefault();const v=i=>$("#"+i).value.trim(),d={name:v("fname"),contact:v("fcontact"),topic:v("ftopic")||"Другое",message:v("ftext")};
-const note=$("#formNote"),submit=$("#f button[type=submit]");submit.disabled=true;note.textContent="Отправляем обращение…";
+const note=$("#formNote"),submit=$("#f button[type=submit]");d.csrf=window.__cabinetCsrf||'';submit.disabled=true;note.textContent="Отправляем обращение…";
 try{const r=await fetch("/api/leads",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(d)}),j=await r.json();if(!r.ok)throw Error(j.error||"Не удалось отправить заявку.");note.textContent="Заявка отправлена и сохранена. Адвокат сможет увидеть её в админ-панели.";$("#f").reset()}
 catch(x){note.textContent=x.message||"Не удалось отправить. Позвоните нам."}
 finally{submit.disabled=false}};
@@ -242,7 +242,7 @@ document.documentElement.addEventListener("pointerleave",()=>d.style.opacity=0)}
      if(allowSubmit)return;
      e.preventDefault();e.stopImmediatePropagation();
      fetch('/api/me',{credentials:'same-origin'}).then(r=>r.json()).then(me=>{
-       if(me.authenticated){allowSubmit=true;form.requestSubmit()}
+       if(me.authenticated){window.__cabinetCsrf=me.csrf||'';allowSubmit=true;form.requestSubmit()}
        else location.href='/account';
      }).catch(()=>{location.href='/account'});
    },true);
