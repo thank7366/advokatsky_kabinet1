@@ -79,7 +79,7 @@ h1,h2,h3,p{margin-top:0}h1{font:200 27px/1.2 Inter,system-ui,sans-serif;letter-s
 <button class="btn" type="submit">Создать аккаунт и ключ доступа</button>
 <p id="createClientNotice" class="sub" aria-live="polite"></p>
 </form>
-<div class="filters"><input id="clientSearch" class="filter-input" type="search" placeholder="Поиск клиента: имя, email, телефон, ID"><select id="clientSort" class="filter-select"><option value="new">Сначала новые</option><option value="active">Недавно обращались</option><option value="unread">Есть непрочитанные</option><option value="many">Больше заявок</option></select></div>
+<div class="filters"><input id="clientSearch" class="filter-input" type="search" placeholder="Поиск клиента: имя, email, телефон, ID"><select id="clientStateFilter" class="filter-select"><option value="active">Активные аккаунты</option><option value="archived">Архив</option><option value="all">Все аккаунты</option></select><select id="clientSort" class="filter-select"><option value="new">Сначала новые</option><option value="active">Недавно обращались</option><option value="unread">Есть непрочитанные</option><option value="many">Больше заявок</option></select></div>
 <div class="grid" style="grid-template-columns:minmax(0,1fr) minmax(0,1.15fr)">
 <div><div id="clientList"></div></div>
 <div>
@@ -98,11 +98,12 @@ h1,h2,h3,p{margin-top:0}h1{font:200 27px/1.2 Inter,system-ui,sans-serif;letter-s
 <div class="box">
 <h3>Действия с аккаунтом</h3>
 <div class="toolbar"><a id="clientPreview" class="btn secondary" href="#" target="_blank" rel="noopener">Открыть кабинет клиента</a><button id="resetClientKey" type="button" class="btn secondary">Выпустить новый ключ доступа</button><button id="copyClient" type="button" class="btn secondary">Копировать контакты</button></div>
-<div class="toolbar" style="margin-top:10px"><button id="toggleClientBan" type="button" class="btn secondary">Заблокировать клиента</button></div>
+<div class="toolbar" style="margin-top:10px"><button id="toggleClientBan" type="button" class="btn secondary">Заблокировать клиента</button><button id="toggleClientArchive" type="button" class="btn secondary">В архив</button></div>
 <p class="sub">Блокировка немедленно завершает активные сессии и запрещает вход, заявки и переписку. История заявок и сообщений сохраняется. Разблокировка возвращает доступ.</p>
 <div id="newClientKey" class="detail hidden" style="margin-top:12px"><span>НОВЫЙ КЛЮЧ ДОСТУПА · ПОКАЖЕТСЯ ТОЛЬКО ЗДЕСЬ</span><b id="newClientKeyValue"></b><button id="copyClientKey" type="button" class="btn secondary" style="margin-top:10px">Скопировать ключ</button></div>
 <p class="sub">При выпуске нового ключа старые клиентские сессии будут завершены. Передайте новый ключ клиенту по проверенному каналу.</p>
 </div>
+<div class="box"><h3>История действий с аккаунтом</h3><p class="sub">Блокировки, разблокировки и переносы в архив с указанием причины.</p><div id="clientHistory"><div class="empty">Загрузка истории…</div></div></div>
 <div class="box"><h3>Обращения клиента</h3><div id="clientLeads"></div></div>
 <div class="box"><h3>Внутренние заметки</h3><p class="sub">Видны только администраторам и не отправляются клиенту.</p>
 <div id="clientNotes"><div class="empty">Загрузка заметок…</div></div>
@@ -110,5 +111,5 @@ h1,h2,h3,p{margin-top:0}h1{font:200 27px/1.2 Inter,system-ui,sans-serif;letter-s
 </div></div>
 </section>
 </section></main>
-<script src="/ui-effects.js" defer></script><script src="/admin.js?v=client-admin-ban-controls-20261229"></script>
+<script src="/ui-effects.js" defer></script><script src="/admin.js?v=client-admin-archive-history-20261229"></script>
 </body></html>
