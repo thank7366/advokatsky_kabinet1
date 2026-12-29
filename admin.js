@@ -116,3 +116,17 @@ $('saveQuickStatus').onclick=async()=>{
  }catch(e){$('statusNotice').textContent=e.message}
  finally{button.disabled=false}
 };
+
+(async()=>{
+ try{
+  const me=await api('/api/me');
+  if(me.authenticated&&me.admin){
+   csrf=me.csrf;
+   $('auth').classList.add('hidden');
+   $('panel').classList.remove('hidden');
+   await load(true);
+  }
+ }catch(e){
+  if(e.message&&!e.message.includes('401'))$('err').textContent=e.message;
+ }
+})();
