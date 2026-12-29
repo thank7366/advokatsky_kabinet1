@@ -397,6 +397,18 @@ class H(BaseHTTPRequestHandler):
                 msgs=c.execute('SELECT m.*,a.id AS attachment_id,a.filename AS attachment_name,a.mime AS attachment_mime,a.size AS attachment_size FROM messages m LEFT JOIN attachments a ON a.message_id=m.id ORDER BY m.id').fetchall()
                 history=c.execute('SELECT lead_id,old_status,new_status,changed_by,created FROM status_history ORDER BY id').fetchall()
             return self.reply(200,{'leads':[dict(x) for x in rows],'messages':[dict(x) for x in msgs],'history':[dict(x) for x in history]})
+        if path=='/api/admin/clients':
+            s=self.require(True)
+            if not s:return
+            with conn() as c:
+                rows=c.execute('''SELECT u.id,u.name,u.email,u.contact,u.created,
+                    COUNT(DISTINCT l.id) AS lead_count,
+                    COALESCE(SUM(CASE WHEN m.sender='client' AND m.seen=0 THEN 1 ELSE 0 END),0) AS unread_count,
+                    MAX(l.created) AS last_lead
+                    FROM users u LEFT JOIN leads l ON l.user_id=u.id
+                    LEFT JOIN messages m ON m.lead_id=l.id
+                    GROUP BY u.id ORDER BY u.created DESC''').fetchall()
+            return self.reply(200,{'clients':[dict(x) for x in rows]})
         return self.reply(404,{'error':'Не найдено'})
     def do_POST(self):
         path=urlparse(self.path).path
@@ -427,6 +439,21 @@ class H(BaseHTTPRequestHandler):
             with conn() as c:u=c.execute('SELECT * FROM users WHERE email=?',(email,)).fetchone()
             if not u or not hmac.compare_digest(pw_hash(password,u['salt']),u['pw']):return self.reply(401,{'error':'Неверный email или ключ доступа.'})
             s,cookie=self.create_session(u['id'],remember=bool(d.get('remember')));return self.reply(200,{'ok':True,'csrf':s['csrf']},cookie=cookie)
+        if path=='/api/admin/client-update':
+            s=self.require(True)
+            if not s:return
+            if not self.check_csrf(s,d):return
+            user_id=parse_positive_id(d.get('user_id'))
+            name=clean(d.get('name'),100);contact=clean(d.get('contact'),120);email=clean(d.get('email'),190).lower()
+            if user_id is None:return self.reply(400,{'error':'Некорректный клиент'})
+            if len(name)<2 or len(contact)<3 or not re.fullmatch(r'[^\\s@]+@[^\\s@]+\\.[^\\s@]+',email):return self.reply(400,{'error':'Проверьте имя, контакт и email.'})
+            try:
+                with conn() as c:
+                    cur=c.execute('UPDATE users SET name=?,contact=?,email=? WHERE id=?',(name,contact,email,user_id))
+                    if not cur.rowcount:return self.reply(404,{'error':'Клиент не найден'})
+            except sqlite3.IntegrityError:return self.reply(409,{'error':'Этот email уже используется другим аккаунтом.'})
+            record_admin_event('Изменены данные клиента #'+str(user_id),True)
+            return self.reply(200,{'ok':True})
         if path=='/api/admin/client-access-key':
             s=self.require(True)
             if not s:return
