@@ -65,6 +65,46 @@ function render(){
  });
  $('reply').classList.remove('hidden');$('reply').elements.status.value=l.status==='Новая'?'В работе':l.status;
 }
+let recoveryRequests=[],selectedRecovery=null;
+async function loadRecoveryRequests(){
+ const target=$('recoveryRequests');if(!target)return;
+ try{
+  const d=await api('/api/admin/access-recovery');recoveryRequests=d.requests||[];
+  target.innerHTML='';
+  if(!recoveryRequests.length){target.innerHTML='<div class="empty">Новых запросов нет.</div>';return}
+  recoveryRequests.forEach(r=>{
+   const b=document.createElement('button');b.type='button';b.className='item';b.style.cssText='display:block;width:100%;text-align:left;color:inherit;background:transparent;font:inherit;margin-bottom:8px';
+   b.innerHTML='<div class="item-head"><b>'+esc(r.name)+'</b><span class="status">'+esc(r.status)+'</span></div><div class="item-topic">'+esc(r.email)+'</div><small>Запрос №'+r.id+' · '+new Date(r.created*1000).toLocaleString('ru-RU')+'</small>';
+   b.onclick=()=>selectRecoveryRequest(r.id);target.append(b);
+  });
+  if(selectedRecovery){const current=recoveryRequests.find(r=>r.id===selectedRecovery.id);if(current)selectRecoveryRequest(current.id)}
+ }catch(e){target.innerHTML='<div class="empty">'+esc(e.message)+'</div>'}
+}
+function selectRecoveryRequest(id){
+ const r=recoveryRequests.find(x=>x.id===id);if(!r)return;selectedRecovery=r;
+ $('recoveryDetails').classList.remove('hidden');
+ $('recoveryClientTitle').textContent='Запрос №'+r.id+' · '+r.name;
+ $('recoveryClientInfo').innerHTML='<div class="detail"><span>EMAIL</span><b>'+esc(r.email)+'</b></div><div class="detail"><span>КОНТАКТ</span><b>'+esc(r.contact)+'</b></div><div class="detail"><span>АККАУНТ</span><b>'+(r.archived?'В архиве':(r.banned?'Заблокирован':'Активен'))+'</b></div><div class="detail"><span>СТАТУС ЗАПРОСА</span><b>'+esc(r.status)+'</b></div>';
+ $('recoveryClientMessage').textContent=r.message?'Комментарий клиента: '+r.message:'Клиент не добавил комментарий.';
+ $('recoveryOpenProfile').href='/account?admin_preview=1&user_id='+encodeURIComponent(r.user_id);
+ $('recoveryAdminNotice').textContent='';
+ $('recoveryReplyForm').elements.message.value='';
+ $('recoveryReplyForm').querySelector('button').disabled=!!r.archived||!!r.banned||r.status==='Ответ отправлен';
+}
+$('refreshRecovery')?.addEventListener('click',loadRecoveryRequests);
+$('recoveryReplyForm')?.addEventListener('submit',async e=>{
+ e.preventDefault();if(!selectedRecovery)return;
+ const r=selectedRecovery;
+ if(r.archived||r.banned){$('recoveryAdminNotice').textContent='Нельзя выдать ключ архивному или заблокированному аккаунту.';return}
+ if(!confirm('Выпустить новый ключ для '+r.name+'? Старый ключ перестанет работать, активные сессии завершатся.'))return;
+ const b=e.target.querySelector('button');b.disabled=true;$('recoveryAdminNotice').textContent='Выпуск ключа и отправка…';
+ try{
+  const data=Object.fromEntries(new FormData(e.target));
+  await api('/api/admin/access-recovery-reply',{request_id:r.id,message:data.message,csrf});
+  $('recoveryAdminNotice').textContent='Новый ключ отправлен в мини-чат заявки. Клиент сможет увидеть его по коду заявки.';
+  await loadRecoveryRequests();
+ }catch(x){$('recoveryAdminNotice').textContent=x.message;b.disabled=false}
+});
 async function load(silent=false){
  if(loading)return;loading=true;$('refresh').disabled=true;
  try{const d=await api('/api/admin/data');leads=d.leads||[];messages=d.messages||[];history=d.history||[];try{const cd=await api('/api/admin/clients');clients=cd.clients||[];renderClients()}catch(clientError){$('clientList').innerHTML='<div class="empty">Не удалось загрузить список клиентов: '+esc(clientError.message)+'</div>'}const incoming=messages.filter(m=>m.sender==='client');if(hasLoadedMessages){const fresh=incoming.filter(m=>!knownClientMessageIds.has(m.id));if(fresh.length)showIncomingNotice(fresh[fresh.length-1])}knownClientMessageIds=new Set(incoming.map(m=>m.id));hasLoadedMessages=true;render();lastLoadedAt=new Date();$('updated').textContent='Обновлено: '+lastLoadedAt.toLocaleTimeString('ru-RU');updateSettings(true)}
