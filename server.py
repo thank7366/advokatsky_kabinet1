@@ -359,12 +359,12 @@ class H(BaseHTTPRequestHandler):
             except (TypeError,ValueError):return self.reply(400,{'error':'Некорректный клиент'})
             if user_id<=0:return self.reply(400,{'error':'Некорректный клиент'})
             with conn() as c:
-                user=c.execute('SELECT id,name,email,contact FROM users WHERE id=?',(user_id,)).fetchone()
+                user=c.execute('SELECT id,name,email,contact,created,banned,ban_reason,banned_at,archived,archived_reason,archived_at FROM users WHERE id=?',(user_id,)).fetchone()
                 if not user:return self.reply(404,{'error':'Клиент не найден'})
                 leads=c.execute('SELECT id,topic,message,status,created FROM leads WHERE user_id=? ORDER BY id DESC',(user_id,)).fetchall()
                 history=c.execute('SELECT h.lead_id,h.old_status,h.new_status,h.changed_by,h.created FROM status_history h JOIN leads l ON l.id=h.lead_id WHERE l.user_id=? ORDER BY h.id',(user_id,)).fetchall()
                 msgs=c.execute('SELECT m.id,m.lead_id,m.sender,m.body,m.created,m.seen,a.id AS attachment_id,a.filename AS attachment_name,a.mime AS attachment_mime,a.size AS attachment_size FROM messages m JOIN leads l ON l.id=m.lead_id LEFT JOIN attachments a ON a.message_id=m.id WHERE l.user_id=? ORDER BY m.id',(user_id,)).fetchall()
-            return self.reply(200,{'user':dict(user),'leads':[dict(x) for x in leads],'messages':[dict(x) for x in msgs],'history':[dict(x) for x in history],'read_only':True})
+            return self.reply(200,{'user':dict(user),'leads':[dict(x) for x in leads],'messages':[dict(x) for x in msgs],'history':[dict(x) for x in history],'admin_mode':True})
         if path=='/api/client':
             s=self.require();
             if not s:return
@@ -509,6 +509,24 @@ class H(BaseHTTPRequestHandler):
             except sqlite3.IntegrityError:return self.reply(409,{'error':'Аккаунт с таким email уже существует.'})
             record_admin_event('Создан аккаунт клиента #'+str(user_id),True)
             return self.reply(200,{'ok':True,'user_id':user_id,'access_code':access_code})
+        if path=='/api/admin/client-lead-create':
+            s=self.require(True)
+            if not s:return
+            if not self.check_csrf(s,d):return
+            user_id=parse_positive_id(d.get('user_id'))
+            topic=clean(d.get('topic'),100);message=clean(d.get('message'),4000)
+            if user_id is None or not topic or len(message)<5:return self.reply(400,{'error':'Укажите клиента, тему и описание не короче 5 символов.'})
+            with conn() as c:
+                user=c.execute('SELECT id,archived FROM users WHERE id=?',(user_id,)).fetchone()
+                if not user:return self.reply(404,{'error':'Клиент не найден.'})
+                if user['archived']:return self.reply(403,{'error':'Нельзя создавать заявку для аккаунта в архиве. Сначала восстановите его.'})
+                now=int(time.time())
+                c.execute('INSERT INTO leads(user_id,topic,message,created) VALUES(?,?,?,?)',(user_id,topic,message,now))
+                lead_id=c.execute('SELECT last_insert_rowid()').fetchone()[0]
+                c.execute("INSERT INTO status_history(lead_id,old_status,new_status,changed_by,created) VALUES(?,NULL,'Новая','admin',?)",(lead_id,now))
+                c.execute('INSERT INTO client_events(user_id,action,reason,created) VALUES(?,?,?,?)',(user_id,'Создана заявка администратором','Заявка #'+str(lead_id),now))
+            record_admin_event('Создана заявка #'+str(lead_id)+' для клиента #'+str(user_id),True)
+            return self.reply(200,{'ok':True,'lead_id':lead_id})
         if path=='/api/admin/client-update':
             s=self.require(True)
             if not s:return
