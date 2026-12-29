@@ -144,6 +144,19 @@ function selectClient(id){selectedClient=id;$('clientNotice').textContent='';$('
 $('tabLeads').onclick=()=>{$('leadsPanel').classList.remove('hidden');$('clientsPanel').classList.add('hidden');$('tabLeads').classList.remove('secondary');$('tabClients').classList.add('secondary')};
 $('tabClients').onclick=()=>{$('leadsPanel').classList.add('hidden');$('clientsPanel').classList.remove('hidden');$('tabClients').classList.remove('secondary');$('tabLeads').classList.add('secondary');renderClients()};
 $('clientSearch').oninput=renderClients;$('clientSort').onchange=renderClients;
+$('clientCreate').onsubmit=async e=>{
+ e.preventDefault();const button=e.target.querySelector('button[type="submit"]');button.disabled=true;$('createClientNotice').textContent='Создание аккаунта…';
+ try{
+  const data=Object.fromEntries(new FormData(e.target));
+  const result=await api('/api/admin/client-create',{...data,csrf});
+  const refreshed=await api('/api/admin/clients');clients=refreshed.clients||[];selectedClient=result.user_id;renderClients();
+  $('newClientKeyValue').textContent=result.access_code;$('newClientKey').classList.remove('hidden');
+  $('createClientNotice').textContent='Аккаунт создан. Ключ показан в карточке клиента — сохраните и передайте его по проверенному каналу.';
+  e.target.reset();
+ }catch(x){$('createClientNotice').textContent=x.message}
+ finally{button.disabled=false}
+};
+
 $('refreshClients').onclick=async()=>{try{const d=await api('/api/admin/clients');clients=d.clients||[];renderClients();$('clientNotice').textContent='Список обновлён.'}catch(e){$('clientNotice').textContent=e.message}};
 $('cancelClientEdit').onclick=()=>{const c=clients.find(x=>x.id===selectedClient);if(!c)return;$('clientEdit').elements.name.value=c.name;$('clientEdit').elements.email.value=c.email;$('clientEdit').elements.contact.value=c.contact;$('clientNotice').textContent='Изменения отменены.'};
 $('clientEdit').onsubmit=async e=>{
