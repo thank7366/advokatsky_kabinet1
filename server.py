@@ -1,4 +1,4 @@
-import os, re, json, time, hmac, hashlib, secrets, sqlite3, threading, base64, uuid, logging, ipaddress
+import os, re, json, time, hmac, hashlib, secrets, sqlite3, threading, base64, uuid, logging, ipaddress, io, zipfile
 from contextlib import contextmanager
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 from urllib.parse import urlparse
@@ -238,6 +238,44 @@ class H(BaseHTTPRequestHandler):
                 history=c.execute('SELECT h.lead_id,h.old_status,h.new_status,h.changed_by,h.created FROM status_history h JOIN leads l ON l.id=h.lead_id WHERE l.user_id=? ORDER BY h.id',(s['user_id'],)).fetchall()
                 msgs=c.execute('SELECT m.id,m.lead_id,m.sender,m.body,m.created,m.seen,a.id AS attachment_id,a.filename AS attachment_name,a.mime AS attachment_mime,a.size AS attachment_size FROM messages m JOIN leads l ON l.id=m.lead_id LEFT JOIN attachments a ON a.message_id=m.id WHERE l.user_id=? ORDER BY m.id',(s['user_id'],)).fetchall()
             return self.reply(200,{'leads':[dict(x) for x in leads],'messages':[dict(x) for x in msgs],'history':[dict(x) for x in history]})
+        if path=='/api/admin/backup':
+            s=self.require(True)
+            if not s:return
+            # Snapshot SQLite consistently, including committed WAL data, then package referenced uploads.
+            source=sqlite3.connect(DB,timeout=20)
+            snapshot=sqlite3.connect(':memory:')
+            try:
+                source.backup(snapshot)
+                database_bytes=snapshot.serialize()
+                rows=snapshot.execute('SELECT id,filename,mime,path,size FROM attachments ORDER BY id').fetchall()
+            finally:
+                snapshot.close()
+                source.close()
+            output=io.BytesIO()
+            manifest={'format':'cabinet-backup-v1','created':int(time.time()),'database':'cabinet.sqlite3','attachments':[]}
+            with zipfile.ZipFile(output,'w',compression=zipfile.ZIP_DEFLATED,compresslevel=6) as archive:
+                archive.writestr('cabinet.sqlite3',database_bytes)
+                for aid,filename,mime,stored_path,size in rows:
+                    try:
+                        file_path=Path(stored_path).resolve()
+                        if not file_path.is_relative_to(UPLOADS.resolve()) or not file_path.is_file():continue
+                        archive_name='uploads/'+file_path.name
+                        archive.write(file_path,archive_name)
+                        manifest['attachments'].append({'id':aid,'filename':filename,'mime':mime,'path':archive_name,'size':size})
+                    except (OSError,ValueError):
+                        continue
+                archive.writestr('manifest.json',json.dumps(manifest,ensure_ascii=False,indent=2).encode('utf-8'))
+            data=output.getvalue()
+            self.send_response(200)
+            self.send_header('Content-Type','application/zip')
+            self.send_header('Content-Length',str(len(data)))
+            self.send_header('Content-Disposition',"attachment; filename*=UTF-8''cabinet-backup.zip")
+            self.send_header('Cache-Control','private, no-store')
+            self.send_header('X-Content-Type-Options','nosniff')
+            self.send_header('X-Frame-Options','DENY')
+            self.end_headers()
+            self.wfile.write(data)
+            return
         if path=='/api/admin/data':
             s=self.require(True)
             if not s:return
