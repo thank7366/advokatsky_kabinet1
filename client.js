@@ -151,14 +151,23 @@ $('copyRecoveryTicket')?.addEventListener('click',async()=>{
  try{await navigator.clipboard.writeText(recoveryTicket);$('recoveryNotice').textContent='Код заявки скопирован.'}
  catch(e){$('recoveryNotice').textContent='Выделите код заявки и скопируйте вручную.'}
 });
-$('checkRecovery')?.addEventListener('click',async()=>{
+async function checkRecoveryReply(showLoading=false){
  if(!recoveryTicket||!recoveryEmail)return;
- $('recoveryReply').textContent='Проверяем ответ…';
+ if(showLoading)$('recoveryReply').textContent='Проверяем ответ…';
  try{
   const result=await api('/api/access-recovery-status?ticket='+encodeURIComponent(recoveryTicket)+'&email='+encodeURIComponent(recoveryEmail));
-  $('recoveryReply').textContent=result.reply||('Статус заявки: '+result.status+'. Ответа пока нет.');
- }catch(x){$('recoveryReply').textContent=x.message}
-});
+  if(result.reply){
+   $('recoveryReply').textContent=result.reply;
+   $('recoveryReply').style.borderColor='#b9c2cc';
+   $('recoveryReply').style.background='#b9c2cc18';
+  }else $('recoveryReply').textContent='Статус заявки: '+result.status+'. Ответа пока нет.';
+ }catch(x){if(showLoading)$('recoveryReply').textContent=x.message}
+}
+$('checkRecovery')?.addEventListener('click',()=>checkRecoveryReply(true));
+// Keep the recovery mini-chat current while the page is open.
+setInterval(()=>{
+ if(!$('recoveryChat')?.classList.contains('hidden'))checkRecoveryReply(false);
+},8000);
 $('login').onsubmit=async e=>{e.preventDefault();try{
  const d=Object.fromEntries(new FormData(e.target));d.remember=$('rememberEmail').checked;
  rememberEmail(d.email,$('rememberEmail').checked);
