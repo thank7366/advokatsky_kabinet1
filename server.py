@@ -57,6 +57,8 @@ with conn() as c:
     CREATE TABLE IF NOT EXISTS rate_limits(key TEXT PRIMARY KEY,hits TEXT NOT NULL,updated INTEGER NOT NULL);
     CREATE TABLE IF NOT EXISTS admin_events(id INTEGER PRIMARY KEY, event TEXT NOT NULL, success INTEGER NOT NULL, created INTEGER NOT NULL);
     CREATE TABLE IF NOT EXISTS client_notes(id INTEGER PRIMARY KEY,user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,admin_label TEXT NOT NULL,body TEXT NOT NULL,created INTEGER NOT NULL);
+    CREATE TABLE IF NOT EXISTS access_recovery_requests(id INTEGER PRIMARY KEY,user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,email TEXT NOT NULL,contact TEXT NOT NULL,ticket_hash TEXT NOT NULL UNIQUE,message TEXT NOT NULL DEFAULT '',reply TEXT NOT NULL DEFAULT '',status TEXT NOT NULL DEFAULT 'Ожидает проверки',created INTEGER NOT NULL,replied INTEGER);
+    CREATE INDEX IF NOT EXISTS idx_access_recovery_status ON access_recovery_requests(status,created DESC);
     CREATE INDEX IF NOT EXISTS idx_leads_user_created ON leads(user_id,created DESC);
     CREATE INDEX IF NOT EXISTS idx_messages_lead_id ON messages(lead_id,id);
     CREATE INDEX IF NOT EXISTS idx_messages_unread ON messages(sender,seen,lead_id);
@@ -419,6 +421,25 @@ class H(BaseHTTPRequestHandler):
             backups=sorted(BACKUPS.glob('cabinet-*.zip'),key=lambda p:p.stat().st_mtime,reverse=True)
             latest=backups[0] if backups else None
             return self.reply(200,{'events':[dict(x) for x in events],'backup':{'available':bool(latest),'created':int(latest.stat().st_mtime) if latest else None,'count':len(backups)}})
+        if path=='/api/access-recovery-status':
+            from urllib.parse import parse_qs
+            params=parse_qs(urlparse(self.path).query)
+            ticket=clean(params.get('ticket',[''])[0],100)
+            email=clean(params.get('email',[''])[0],190).lower()
+            if not re.fullmatch(r'[A-Za-z0-9_-]{40,100}',ticket) or not re.fullmatch(r'[^\\s@]+@[^\\s@]+\\.[^\\s@]+',email):
+                return self.reply(400,{'error':'Проверьте данные заявки.'})
+            digest=hashlib.sha256(ticket.encode()).hexdigest()
+            with conn() as c:
+                row=c.execute('SELECT status,reply,created,replied FROM access_recovery_requests WHERE ticket_hash=? AND email=?',(digest,email)).fetchone()
+            if not row:return self.reply(404,{'error':'Заявка не найдена. Проверьте email и код заявки.'})
+            return self.reply(200,{'status':row['status'],'reply':row['reply'],'created':row['created'],'replied':row['replied']})
+        if path=='/api/admin/access-recovery':
+            s=self.require(True)
+            if not s:return
+            with conn() as c:
+                rows=c.execute('''SELECT r.id,r.user_id,r.email,r.contact,r.message,r.status,r.created,r.replied,u.name,u.banned,u.archived
+                    FROM access_recovery_requests r JOIN users u ON u.id=r.user_id ORDER BY CASE WHEN r.status='Ожидает проверки' THEN 0 ELSE 1 END,r.created DESC LIMIT 100''').fetchall()
+            return self.reply(200,{'requests':[dict(x) for x in rows]})
         if path=='/api/admin/data':
             s=self.require(True)
             if not s:return
@@ -476,6 +497,54 @@ class H(BaseHTTPRequestHandler):
             if not rate_ok('api:'+ip+':'+path,limit=cap,period=period):return self.reply(429,{'error':'Слишком много запросов. Попробуйте позже.'})
         try:d=self.body()
         except Exception:return self.reply(400,{'error':'Некорректный запрос'})
+        if path=='/api/access-recovery':
+            email=clean(d.get('email'),190).lower()
+            contact=clean(d.get('contact'),120)
+            message=clean(d.get('message'),500)
+            if not re.fullmatch(r'[^\\s@]+@[^\\s@]+\\.[^\\s@]+',email) or len(contact)<3:
+                return self.reply(400,{'error':'Укажите корректный email и контакт.'})
+            if not rate_ok('recovery-email:'+hashlib.sha256(email.encode()).hexdigest(),limit=3,period=3600):
+                return self.reply(429,{'error':'Заявки с этого email можно отправлять не чаще трёх раз в час.'})
+            with conn() as c:
+                user=c.execute('SELECT id,name,banned,archived FROM users WHERE email=? AND contact=?',(email,contact)).fetchone()
+                if not user:return self.reply(200,{'ok':True,'ticket':secrets.token_urlsafe(36),'message':'Если данные совпадают с аккаунтом, заявка будет доступна администратору.'})
+                ticket=secrets.token_urlsafe(36)
+                c.execute('INSERT INTO access_recovery_requests(user_id,email,contact,ticket_hash,message,created) VALUES(?,?,?,?,?,?)',(user['id'],email,contact,hashlib.sha256(ticket.encode()).hexdigest(),message,int(time.time())))
+                request_id=c.execute('SELECT last_insert_rowid()').fetchone()[0]
+            token=os.getenv('TELEGRAM_BOT_TOKEN','').strip()
+            if token:
+                notice=f'🔐 Запрос нового ключа доступа\\nЗаявка: #{request_id}\\nКлиент: {user["name"]}\\nОткройте админ-панель для проверки.'
+                for chat_id in TELEGRAM_NOTIFY_IDS:
+                    try:
+                        body=json.dumps({'chat_id':chat_id,'text':notice},ensure_ascii=False).encode('utf-8')
+                        request=urllib.request.Request(f'https://api.telegram.org/bot{token}/sendMessage',data=body,headers={'Content-Type':'application/json'},method='POST')
+                        with urllib.request.urlopen(request,timeout=10) as response: json.loads(response.read().decode('utf-8'))
+                    except Exception as exc:LOGGER.error('Recovery notification failed (%s).',type(exc).__name__)
+            record_admin_event('Запрос нового ключа доступа от клиента #'+str(user['id']),True)
+            return self.reply(200,{'ok':True,'ticket':ticket,'message':'Заявка отправлена администратору.'})
+        if path=='/api/admin/access-recovery-reply':
+            s=self.require(True)
+            if not s:return
+            if not self.check_csrf(s,d):return
+            try:request_id=int(d.get('request_id',0))
+            except (TypeError,ValueError):return self.reply(400,{'error':'Некорректная заявка.'})
+            note=clean(d.get('message'),500)
+            if request_id<=0:return self.reply(400,{'error':'Некорректная заявка.'})
+            with conn() as c:
+                row=c.execute('SELECT r.user_id,r.status,u.archived,u.banned FROM access_recovery_requests r JOIN users u ON u.id=r.user_id WHERE r.id=?',(request_id,)).fetchone()
+                if not row:return self.reply(404,{'error':'Заявка не найдена.'})
+                if row['archived'] or row['banned']:return self.reply(403,{'error':'Нельзя выдать ключ заблокированному или архивному аккаунту.'})
+                access_code=make_access_code()
+                salt=secrets.token_bytes(16);digest=pw_hash(access_code,salt)
+                reply=('Новый ключ доступа: '+access_code)+(('\n'+note) if note else '')
+                c.execute('UPDATE users SET salt=?,pw=? WHERE id=?',(salt,digest,row['user_id']))
+                c.execute('DELETE FROM sessions WHERE user_id=?',(row['user_id'],))
+                c.execute("UPDATE access_recovery_requests SET reply=?,status='Ответ отправлен',replied=? WHERE id=?",(reply,int(time.time()),request_id))
+            with LOCK:
+                for token,session in list(SESSIONS.items()):
+                    if session.get('user_id')==row['user_id'] and not session.get('admin'):SESSIONS.pop(token,None)
+            record_admin_event('Отправлен новый ключ по заявке #'+str(request_id),True)
+            return self.reply(200,{'ok':True,'message':'Новый ключ создан и отправлен в мини-чат заявки.'})
         if path=='/api/register':
             name=clean(d.get('name'),100);contact=clean(d.get('contact'),120);email=clean(d.get('email'),190).lower()
             if len(name)<2 or len(contact)<3 or not re.fullmatch(r'[^\s@]+@[^\s@]+\.[^\s@]+',email):return self.reply(400,{'error':'Проверьте имя, контакт и email.'})
@@ -597,6 +666,18 @@ class H(BaseHTTPRequestHandler):
                         if session.get('user_id')==user_id and not session.get('admin'):SESSIONS.pop(token,None)
             record_admin_event(('Аккаунт помещён в архив' if archived else 'Аккаунт восстановлен из архива')+' клиента #'+str(user_id),True)
             return self.reply(200,{'ok':True,'archived':archived,'reason':reason if archived else ''})
+        if path=='/api/admin/access-recovery-status':
+            s=self.require(True)
+            if not s:return
+            if not self.check_csrf(s,d):return
+            try:request_id=int(d.get('request_id',0))
+            except (TypeError,ValueError):return self.reply(400,{'error':'Некорректная заявка.'})
+            status=clean(d.get('status'),40)
+            if status not in ('Ожидает проверки','Проверяется','Отклонена'):return self.reply(400,{'error':'Некорректный статус.'})
+            with conn() as c:
+                cur=c.execute('UPDATE access_recovery_requests SET status=? WHERE id=?',(status,request_id))
+                if not cur.rowcount:return self.reply(404,{'error':'Заявка не найдена.'})
+            return self.reply(200,{'ok':True})
         if path=='/api/admin/client-access-key':
             s=self.require(True)
             if not s:return
