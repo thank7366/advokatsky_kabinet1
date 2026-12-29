@@ -107,6 +107,21 @@ function exportCsv(){
  $('notice').textContent='Выгружено заявок: '+rows.length;
 }
 $('exportCsv').onclick=exportCsv;
+
+function printSelectedLead(){
+ const lead=leads.find(item=>item.id===selected);
+ if(!lead){$('notice').textContent='Сначала выберите заявку.';return}
+ const thread=messages.filter(m=>m.lead_id===selected).sort((a,b)=>a.created-b.created);
+ const events=history.filter(h=>h.lead_id===selected).sort((a,b)=>a.created-b.created);
+ const lines=thread.map(m=>'<article><small>'+esc(m.sender==='admin'?'Адвокат':'Клиент')+' · '+new Date(m.created*1000).toLocaleString('ru-RU')+'</small><p>'+esc(m.body||'Вложение')+'</p></article>').join('');
+ const changes=events.map(h=>'<li>'+esc(h.old_status||'Создана')+' → '+esc(h.new_status)+' · '+new Date(h.created*1000).toLocaleString('ru-RU')+'</li>').join('');
+ const w=window.open('','_blank','noopener,noreferrer,width=900,height=700');
+ if(!w){$('statusNotice').textContent='Разрешите всплывающие окна для печати.';return}
+ w.document.write('<!doctype html><html lang="ru"><meta charset="utf-8"><title>Заявка №'+lead.id+'</title><style>body{font:15px/1.55 Arial,sans-serif;color:#20242a;margin:36px}h1{font-size:24px}h2{font-size:18px;margin-top:28px}dl{display:grid;grid-template-columns:150px 1fr;gap:8px}dt{color:#555}dd{margin:0;white-space:pre-wrap}article{border-top:1px solid #ccc;padding:12px 0;white-space:pre-wrap}small{color:#666}p{white-space:pre-wrap}@media print{body{margin:15mm}}</style><h1>Заявка №'+lead.id+'</h1><p>Сформировано: '+new Date().toLocaleString('ru-RU')+'</p><dl><dt>Клиент</dt><dd>'+esc(lead.name)+'</dd><dt>Email</dt><dd>'+esc(lead.email)+'</dd><dt>Контакт</dt><dd>'+esc(lead.contact)+'</dd><dt>Тема</dt><dd>'+esc(lead.topic)+'</dd><dt>Статус</dt><dd>'+esc(lead.status)+'</dd><dt>Дата обращения</dt><dd>'+new Date(lead.created*1000).toLocaleString('ru-RU')+'</dd></dl><h2>Первоначальное обращение</h2><p>'+esc(lead.message)+'</p><h2>История статуса</h2><ul>'+(changes||'<li>Изменений нет</li>')+'</ul><h2>Переписка</h2>'+(lines||'<p>Сообщений нет</p>')+'<script>window.onload=()=>window.print()<\/script></html>');
+ w.document.close();
+}
+$('printLead').onclick=printSelectedLead;
+
 $('saveQuickStatus').onclick=async()=>{
  if(!selected)return;
  const button=$('saveQuickStatus');button.disabled=true;$('statusNotice').textContent='Сохранение…';
