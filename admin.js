@@ -2,8 +2,9 @@ let csrf='',leads=[],messages=[],history=[],selected=0,onlyUnread=false,loading=
 let knownClientMessageIds=new Set(),hasLoadedMessages=false,incomingNoticeTimer=0;
 const $=id=>document.getElementById(id);
 async function api(url,data){
- const r=await fetch(url,{method:data?'POST':'GET',headers:data?{'Content-Type':'application/json'}:{},body:data?JSON.stringify(data):undefined});
- const j=await r.json();if(!r.ok)throw Error(j.error||'Ошибка запроса');return j
+ const r=await fetch(url,{method:data?'POST':'GET',credentials:'same-origin',cache:'no-store',headers:data?{'Content-Type':'application/json'}:{},body:data?JSON.stringify(data):undefined});
+ let j={};try{j=await r.json()}catch{throw Error('Сервер вернул некорректный ответ. Обновите страницу.')}
+ if(!r.ok)throw Error(j.error||'Ошибка запроса ('+r.status+')');return j
 }
 function esc(s){return String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
 function unreadFor(id){return messages.filter(m=>m.lead_id===id&&m.sender==='client'&&!m.seen).length}
@@ -81,14 +82,15 @@ $('filterUnread').onclick=()=>{onlyUnread=!onlyUnread;render()};
 $('search').oninput=render;$('statusFilter').onchange=render;
 $('refresh').onclick=()=>load();
 $('logout').onclick=async()=>{try{await api('/api/logout',{csrf})}finally{location.reload()}};
-setInterval(()=>{if(!$('panel').classList.contains('hidden'))load(true)},12000);
+setInterval(()=>{if(document.visibilityState==='visible'&&!$('panel').classList.contains('hidden'))load(true)},15000);
+document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'&&!$('panel').classList.contains('hidden'))load(true)});
 function updateSettings(serverOk,error=''){const s=$('siteStatus');if(!s)return;s.textContent=serverOk?'Доступен':'Нет связи';s.style.color=serverOk?'#9cdbbd':'#ffaaa3';$('sessionStatus').textContent=serverOk?'Активна':'Проверка';$('dataStatus').textContent=lastLoadedAt?lastLoadedAt.toLocaleTimeString('ru-RU'):'Нет данных';$('browserStatus').textContent=navigator.onLine?'В сети':'Офлайн';$('browserStatus').style.color=navigator.onLine?'#9cdbbd':'#ffaaa3';}
 $('settingsToggle').onclick=()=>{$('settingsPanel').classList.toggle('hidden');if(!$('settingsPanel').classList.contains('hidden'))updateSettings(true)};
 $('settingsClose').onclick=()=>$('settingsPanel').classList.add('hidden');
 addEventListener('online',()=>updateSettings(!!lastLoadedAt));addEventListener('offline',()=>updateSettings(false,'Нет соединения'));
 
 
-function csvCell(value){return '"'+String(value??'').replace(/"/g,'""')+'"'}
+function csvCell(value){const raw=String(value??'');const safe=/^[\\s]*[=+\\-@]/.test(raw)?"'"+raw:raw;return '"'+safe.replace(/"/g,'""')+'"'}
 function exportCsv(){
  const q=$('search').value.trim().toLocaleLowerCase('ru'),st=$('statusFilter').value;
  const rows=leads.filter(l=>{
@@ -101,7 +103,7 @@ function exportCsv(){
  const blob=new Blob([csv],{type:'text/csv;charset=utf-8'});
  const url=URL.createObjectURL(blob),a=document.createElement('a');
  a.href=url;a.download='obrashcheniya-'+new Date().toISOString().slice(0,10)+'.csv';
- document.body.append(a);a.click();a.remove();URL.revokeObjectURL(url);
+ document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);
  $('notice').textContent='Выгружено заявок: '+rows.length;
 }
 $('exportCsv').onclick=exportCsv;
