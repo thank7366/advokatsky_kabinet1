@@ -121,10 +121,9 @@ $('saveQuickStatus').onclick=async()=>{
  try{
   const me=await api('/api/me');
   if(me.authenticated&&me.admin){
-   csrf=me.csrf;
-   $('auth').classList.add('hidden');
-   $('panel').classList.remove('hidden');
-   await load(true);
+   // Require the administrator to enter the password again on every fresh visit to /admin.
+   await api('/api/logout',{csrf:me.csrf});
+   csrf='';
   }
  }catch(e){
   if(e.message&&!e.message.includes('401'))$('err').textContent=e.message;
