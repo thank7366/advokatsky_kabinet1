@@ -426,7 +426,7 @@ class H(BaseHTTPRequestHandler):
             params=parse_qs(urlparse(self.path).query)
             ticket=clean(params.get('ticket',[''])[0],100)
             email=clean(params.get('email',[''])[0],190).lower()
-            if not re.fullmatch(r'[A-Za-z0-9_-]{40,100}',ticket) or not re.fullmatch(r'[^\\s@]+@[^\\s@]+\\.[^\\s@]+',email):
+            if not re.fullmatch(r'[A-Za-z0-9_-]{40,100}',ticket) or not re.fullmatch(r'[^\s@]+@[^\s@]+\.[^\s@]+',email):
                 return self.reply(400,{'error':'Проверьте данные заявки.'})
             digest=hashlib.sha256(ticket.encode()).hexdigest()
             with conn() as c:
@@ -501,7 +501,7 @@ class H(BaseHTTPRequestHandler):
             email=clean(d.get('email'),190).lower()
             contact=clean(d.get('contact'),120)
             message=clean(d.get('message'),500)
-            if not re.fullmatch(r'[^\\s@]+@[^\\s@]+\\.[^\\s@]+',email) or len(contact)<3:
+            if not re.fullmatch(r'[^\s@]+@[^\s@]+\.[^\s@]+',email) or len(contact)<3:
                 return self.reply(400,{'error':'Укажите корректный email и контакт.'})
             if not rate_ok('recovery-email:'+hashlib.sha256(email.encode()).hexdigest(),limit=3,period=3600):
                 return self.reply(429,{'error':'Заявки с этого email можно отправлять не чаще трёх раз в час.'})
