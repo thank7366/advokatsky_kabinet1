@@ -52,7 +52,15 @@ function render(){
  if(!l){$('title').textContent='Выберите заявку';$('details').textContent='Откройте обращение слева, чтобы увидеть данные клиента и переписку.';$('chat').innerHTML='';$('reply').classList.add('hidden');$('quickActions').classList.add('hidden');return}
  $('title').textContent='Заявка №'+l.id+' · '+l.name;
  $('quickActions').classList.remove('hidden');$('quickStatus').value=l.status;$('statusNotice').textContent='';
- $('details').innerHTML='<div class="toolbar" style="margin-bottom:10px"><a class="btn secondary" href="/account?admin_preview=1&user_id='+encodeURIComponent(l.user_id)+'" target="_blank" rel="noopener">Открыть личный кабинет клиента</a></div><div class="detail-grid"><div class="detail"><span>EMAIL</span><b>'+esc(l.email)+'</b></div><div class="detail"><span>КОНТАКТ</span><b>'+esc(l.contact)+'</b></div><div class="detail"><span>ТЕМА</span><b>'+esc(l.topic)+'</b></div><div class="detail"><span>СТАТУС</span><b>'+esc(l.status)+'</b></div></div><div class="detail" style="margin-top:8px"><span>ПЕРВОНАЧАЛЬНОЕ ОБРАЩЕНИЕ</span>'+esc(l.message)+'</div>';
+ $('details').innerHTML='<div class="toolbar" style="margin-bottom:10px"><a class="btn secondary" href="/account?admin_preview=1&user_id='+encodeURIComponent(l.user_id)+'" target="_blank" rel="noopener">Открыть личный кабинет клиента</a>'+(l.topic==='Восстановление ключа доступа'?' <button id="issueLeadAccessKey" type="button" class="btn">Отправить новый ключ доступа клиенту</button>':'')+'</div><div class="detail-grid"><div class="detail"><span>EMAIL</span><b>'+esc(l.email)+'</b></div><div class="detail"><span>КОНТАКТ</span><b>'+esc(l.contact)+'</b></div><div class="detail"><span>ТЕМА</span><b>'+esc(l.topic)+'</b></div><div class="detail"><span>СТАТУС</span><b>'+esc(l.status)+'</b></div></div><div class="detail" style="margin-top:8px"><span>ПЕРВОНАЧАЛЬНОЕ ОБРАЩЕНИЕ</span>'+esc(l.message)+'</div>';
+ if(l.topic==='Восстановление ключа доступа'){
+  $('issueLeadAccessKey').onclick=async()=>{
+   if(!confirm('Выпустить новый ключ? Старый ключ перестанет работать, а активные сеансы клиента будут завершены. Новый ключ появится у клиента в окне восстановления доступа.'))return;
+   const button=$('issueLeadAccessKey');button.disabled=true;button.textContent='Выпускаем ключ…';
+   try{const result=await api('/api/admin/lead-access-key',{lead_id:l.id,csrf});$('statusNotice').textContent=result.message||'Новый ключ отправлен клиенту.';button.textContent='Ключ отправлен клиенту';await load(true)}
+   catch(error){$('statusNotice').textContent=error.message;button.disabled=false;button.textContent='Отправить новый ключ доступа клиенту'}
+  };
+ }
  $('chat').innerHTML='';
  const events=history.filter(h=>h.lead_id===selected);
  const timeline=document.createElement('div');timeline.className='status-timeline';timeline.innerHTML='<b>История статуса</b>'+(events.length?events.map(h=>'<div class="status-event"><span>'+esc(h.old_status||'Создана')+' → '+esc(h.new_status)+'</span><small>'+new Date(h.created*1000).toLocaleString('ru-RU')+'</small></div>').join(''):'<small>Изменений пока нет.</small>');$('chat').append(timeline);
