@@ -1,4 +1,5 @@
 import os, re, json, time, hmac, hashlib, secrets, sqlite3, threading, base64, uuid, logging, ipaddress
+from contextlib import contextmanager
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 from urllib.parse import urlparse
 from pathlib import Path
@@ -24,16 +25,39 @@ if not LOGGER.handlers:
 LOGGER.setLevel(logging.INFO if os.getenv('RAILWAY_ENVIRONMENT') else logging.WARNING)
 LOGGER.propagate=False
 
+@contextmanager
 def conn():
-    c=sqlite3.connect(DB,timeout=20); c.row_factory=sqlite3.Row; c.execute('PRAGMA foreign_keys=ON'); c.execute('PRAGMA busy_timeout=20000'); return c
+    # Always close SQLite handles; the built-in connection context manager commits but does not close.
+    c=sqlite3.connect(DB,timeout=20)
+    try:
+        c.row_factory=sqlite3.Row
+        c.execute('PRAGMA foreign_keys=ON')
+        c.execute('PRAGMA busy_timeout=20000')
+        c.execute('PRAGMA synchronous=NORMAL')
+        yield c
+        c.commit()
+    except Exception:
+        c.rollback()
+        raise
+    finally:
+        c.close()
+
 with conn() as c:
+    c.execute('PRAGMA journal_mode=WAL')
     c.executescript('''CREATE TABLE IF NOT EXISTS users(id INTEGER PRIMARY KEY, name TEXT NOT NULL, contact TEXT NOT NULL, email TEXT NOT NULL UNIQUE, salt BLOB NOT NULL, pw BLOB NOT NULL, created INTEGER NOT NULL);
     CREATE TABLE IF NOT EXISTS leads(id INTEGER PRIMARY KEY,user_id INTEGER NOT NULL REFERENCES users(id),topic TEXT NOT NULL,message TEXT NOT NULL,status TEXT NOT NULL DEFAULT 'Новая',created INTEGER NOT NULL);
     CREATE TABLE IF NOT EXISTS status_history(id INTEGER PRIMARY KEY,lead_id INTEGER NOT NULL REFERENCES leads(id) ON DELETE CASCADE,old_status TEXT,new_status TEXT NOT NULL,changed_by TEXT NOT NULL,created INTEGER NOT NULL);
     CREATE TABLE IF NOT EXISTS messages(id INTEGER PRIMARY KEY,lead_id INTEGER NOT NULL REFERENCES leads(id),sender TEXT NOT NULL,body TEXT NOT NULL,created INTEGER NOT NULL,seen INTEGER NOT NULL DEFAULT 0);
     CREATE TABLE IF NOT EXISTS sessions(token TEXT PRIMARY KEY,user_id INTEGER,admin INTEGER NOT NULL DEFAULT 0,csrf TEXT NOT NULL,expires INTEGER NOT NULL);
     CREATE TABLE IF NOT EXISTS attachments(id TEXT PRIMARY KEY,message_id INTEGER NOT NULL REFERENCES messages(id) ON DELETE CASCADE,filename TEXT NOT NULL,mime TEXT NOT NULL,path TEXT NOT NULL,size INTEGER NOT NULL);
-    CREATE TABLE IF NOT EXISTS rate_limits(key TEXT PRIMARY KEY,hits TEXT NOT NULL,updated INTEGER NOT NULL);''')
+    CREATE TABLE IF NOT EXISTS rate_limits(key TEXT PRIMARY KEY,hits TEXT NOT NULL,updated INTEGER NOT NULL);
+    CREATE INDEX IF NOT EXISTS idx_leads_user_created ON leads(user_id,created DESC);
+    CREATE INDEX IF NOT EXISTS idx_messages_lead_id ON messages(lead_id,id);
+    CREATE INDEX IF NOT EXISTS idx_messages_unread ON messages(sender,seen,lead_id);
+    CREATE INDEX IF NOT EXISTS idx_status_history_lead ON status_history(lead_id,id);
+    CREATE INDEX IF NOT EXISTS idx_attachments_message ON attachments(message_id);
+    CREATE INDEX IF NOT EXISTS idx_sessions_expires ON sessions(expires);
+    CREATE INDEX IF NOT EXISTS idx_rate_limits_updated ON rate_limits(updated);''')
 
 def pw_hash(password,salt): return hashlib.scrypt(password.encode(),salt=salt,n=2**14,r=8,p=1,dklen=32)
 def make_access_code():
@@ -274,24 +298,14 @@ class H(BaseHTTPRequestHandler):
             secure='; Secure' if self.headers.get('X-Forwarded-Proto')=='https' or os.getenv('RAILWAY_ENVIRONMENT') else ''
             return self.reply(200,{'ok':True},cookie='cabinet_session=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0'+secure)
         if path=='/api/leads':
-            s=self.session()
+            s=self.require()
+            if not s:return
+            if s['admin']:return self.reply(403,{'error':'Администраторская сессия не может создавать клиентские заявки.'})
+            if not self.check_csrf(s,d):return
             topic=clean(d.get('topic'),100);message=clean(d.get('message'),4000)
             if not topic or len(message)<5:return self.reply(400,{'error':'Укажите тему и опишите вопрос (минимум 5 символов).'})
-            if s and not s['admin']:
-                if not self.check_csrf(s,d):return
-                user_id=s['user_id']
-            else:
-                name=clean(d.get('name'),100);contact=clean(d.get('contact'),120)
-                if len(name)<2 or len(contact)<5:return self.reply(400,{'error':'Укажите имя и контакт для ответа (минимум 5 символов).'})
-                # Anonymous requests use an inaccessible internal account to preserve existing lead relations.
-                guest_email='request-'+uuid.uuid4().hex+'@guest.invalid'
-                salt=secrets.token_bytes(16);digest=pw_hash(secrets.token_urlsafe(32),salt)
-                with conn() as c:
-                    c.execute('INSERT INTO users(name,contact,email,salt,pw,created) VALUES(?,?,?,?,?,?)',(name,contact,guest_email,salt,digest,int(time.time())))
-                    user_id=c.execute('SELECT last_insert_rowid()').fetchone()[0]
-                message='Имя: '+name+'\nКонтакт: '+contact+'\n\n'+message
             with conn() as c:
-                now=int(time.time());c.execute('INSERT INTO leads(user_id,topic,message,created) VALUES(?,?,?,?)',(user_id,topic,message,now));lead_id=c.execute('SELECT last_insert_rowid()').fetchone()[0]
+                now=int(time.time());c.execute('INSERT INTO leads(user_id,topic,message,created) VALUES(?,?,?,?)',(s['user_id'],topic,message,now));lead_id=c.execute('SELECT last_insert_rowid()').fetchone()[0]
                 c.execute("INSERT INTO status_history(lead_id,old_status,new_status,changed_by,created) VALUES(?,NULL,'Новая','system',?)",(lead_id,now))
             return self.reply(200,{'ok':True,'lead_id':lead_id})
         if path=='/api/messages':
