@@ -69,6 +69,18 @@ with conn() as c:
     if 'banned' not in user_columns:c.execute('ALTER TABLE users ADD COLUMN banned INTEGER NOT NULL DEFAULT 0')
     if 'ban_reason' not in user_columns:c.execute('ALTER TABLE users ADD COLUMN ban_reason TEXT NOT NULL DEFAULT ""')
     if 'banned_at' not in user_columns:c.execute('ALTER TABLE users ADD COLUMN banned_at INTEGER')
+    if 'archived' not in user_columns:c.execute('ALTER TABLE users ADD COLUMN archived INTEGER NOT NULL DEFAULT 0')
+    if 'archived_at' not in user_columns:c.execute('ALTER TABLE users ADD COLUMN archived_at INTEGER')
+    if 'archived_reason' not in user_columns:c.execute('ALTER TABLE users ADD COLUMN archived_reason TEXT NOT NULL DEFAULT ""')
+    c.execute('''CREATE TABLE IF NOT EXISTS client_events(
+        id INTEGER PRIMARY KEY,
+        user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        action TEXT NOT NULL,
+        reason TEXT NOT NULL DEFAULT '',
+        admin_label TEXT NOT NULL DEFAULT 'Администратор',
+        created INTEGER NOT NULL
+    )''')
+    c.execute('CREATE INDEX IF NOT EXISTS idx_client_events_user_created ON client_events(user_id,created DESC)')
 
 
 TELEGRAM_NOTIFY_IDS=('94518771','6386116289')
@@ -285,14 +297,15 @@ class H(BaseHTTPRequestHandler):
         s=self.session()
         if not s or (admin and not s['admin']): self.reply(401,{'error':'Требуется вход'}); return None
         if not s['admin']:
-            with conn() as c:user=c.execute('SELECT banned,ban_reason FROM users WHERE id=?',(s['user_id'],)).fetchone()
-            if not user or user['banned']:
+            with conn() as c:user=c.execute('SELECT banned,ban_reason,archived,archived_reason FROM users WHERE id=?',(s['user_id'],)).fetchone()
+            if not user or user['banned'] or user['archived']:
                 token=''
                 for part in self.headers.get('Cookie','').split(';'):
                     if part.strip().startswith('cabinet_session='):token=part.strip().split('=',1)[1]
                 with LOCK:SESSIONS.pop(token,None)
                 with conn() as c:c.execute('DELETE FROM sessions WHERE token=?',(token,))
-                self.reply(403,{'error':'Доступ к кабинету приостановлен. Причина: '+(user['ban_reason'] or 'не указана') if user else 'Аккаунт недоступен.'})
+                message=('Аккаунт находится в архиве. Обратитесь к администратору.' if user and user['archived'] else ('Доступ к кабинету приостановлен. Причина: '+(user['ban_reason'] or 'не указана') if user else 'Аккаунт недоступен.'))
+                self.reply(403,{'error':message})
                 return None
         return s
     def create_session(self,user_id=None,admin=False,remember=False):
@@ -425,11 +438,24 @@ class H(BaseHTTPRequestHandler):
                 if not c.execute('SELECT id FROM users WHERE id=?',(user_id,)).fetchone():return self.reply(404,{'error':'Клиент не найден'})
                 rows=c.execute('SELECT id,admin_label,body,created FROM client_notes WHERE user_id=? ORDER BY id DESC',(user_id,)).fetchall()
             return self.reply(200,{'notes':[dict(x) for x in rows]})
+        if path=='/api/admin/client-history':
+            s=self.require(True)
+            if not s:return
+            from urllib.parse import parse_qs
+            try:user_id=int(parse_qs(urlparse(self.path).query).get('user_id',[''])[0])
+            except (TypeError,ValueError):return self.reply(400,{'error':'Некорректный клиент'})
+            if user_id<=0:return self.reply(400,{'error':'Некорректный клиент'})
+            with conn() as c:
+                if not c.execute('SELECT id FROM users WHERE id=?',(user_id,)).fetchone():return self.reply(404,{'error':'Клиент не найден'})
+                rows=c.execute('SELECT id,action,reason,admin_label,created FROM client_events WHERE user_id=? ORDER BY id DESC LIMIT 100',(user_id,)).fetchall()
+            return self.reply(200,{'events':[dict(x) for x in rows]})
         if path=='/api/admin/clients':
             s=self.require(True)
             if not s:return
             with conn() as c:
                 rows=c.execute('''SELECT u.id,u.name,u.email,u.contact,u.created,u.banned,u.ban_reason,u.banned_at,
+                    u.archived,u.archived_at,u.archived_reason,
+                    (SELECT COUNT(*) FROM sessions ss WHERE ss.user_id=u.id AND ss.admin=0 AND ss.expires>strftime('%s','now')) AS active_sessions,
                     COUNT(DISTINCT l.id) AS lead_count,
                     COALESCE(SUM(CASE WHEN m.sender='client' AND m.seen=0 THEN 1 ELSE 0 END),0) AS unread_count,
                     MAX(l.created) AS last_lead
@@ -466,6 +492,7 @@ class H(BaseHTTPRequestHandler):
             if not rate_ok('login-email:'+hashlib.sha256(email.encode()).hexdigest(),limit=8,period=900):return self.reply(429,{'error':'Слишком много попыток для этого email. Попробуйте позже.'})
             with conn() as c:u=c.execute('SELECT * FROM users WHERE email=?',(email,)).fetchone()
             if not u or not hmac.compare_digest(pw_hash(password,u['salt']),u['pw']):return self.reply(401,{'error':'Неверный email или ключ доступа.'})
+            if u['archived']:return self.reply(403,{'error':'Аккаунт находится в архиве. Обратитесь к администратору.'})
             if u['banned']:return self.reply(403,{'error':'Доступ к кабинету приостановлен. Причина: '+(u['ban_reason'] or 'не указана')})
             s,cookie=self.create_session(u['id'],remember=bool(d.get('remember')));return self.reply(200,{'ok':True,'csrf':s['csrf']},cookie=cookie)
         if path=='/api/admin/client-create':
@@ -523,6 +550,7 @@ class H(BaseHTTPRequestHandler):
             with conn() as c:
                 cur=c.execute('UPDATE users SET banned=?,ban_reason=?,banned_at=? WHERE id=?',(int(banned),reason if banned else '',now,user_id))
                 if not cur.rowcount:return self.reply(404,{'error':'Клиент не найден.'})
+                c.execute('INSERT INTO client_events(user_id,action,reason,created) VALUES(?,?,?,?)',(user_id,'Блокировка' if banned else 'Разблокировка',reason if banned else '',int(time.time())))
                 if banned:c.execute('DELETE FROM sessions WHERE user_id=?',(user_id,))
             if banned:
                 with LOCK:
@@ -530,6 +558,27 @@ class H(BaseHTTPRequestHandler):
                         if session.get('user_id')==user_id and not session.get('admin'):SESSIONS.pop(token,None)
             record_admin_event(('Заблокирован' if banned else 'Разблокирован')+' клиент #'+str(user_id)+((': '+reason) if banned else ''),True)
             return self.reply(200,{'ok':True,'banned':banned,'reason':reason if banned else ''})
+        if path=='/api/admin/client-archive':
+            s=self.require(True)
+            if not s:return
+            if not self.check_csrf(s,d):return
+            user_id=parse_positive_id(d.get('user_id'))
+            archived=d.get('archived')
+            reason=clean(d.get('reason'),300)
+            if user_id is None or not isinstance(archived,bool):return self.reply(400,{'error':'Некорректные параметры архивации.'})
+            if archived and not reason:reason='Перенос аккаунта в архив администратором'
+            now=int(time.time()) if archived else None
+            with conn() as c:
+                cur=c.execute('UPDATE users SET archived=?,archived_at=?,archived_reason=? WHERE id=?',(int(archived),now,reason if archived else '',user_id))
+                if not cur.rowcount:return self.reply(404,{'error':'Клиент не найден.'})
+                c.execute('INSERT INTO client_events(user_id,action,reason,created) VALUES(?,?,?,?)',(user_id,'Архивация' if archived else 'Восстановление из архива',reason if archived else '',int(time.time())))
+                if archived:c.execute('DELETE FROM sessions WHERE user_id=?',(user_id,))
+            if archived:
+                with LOCK:
+                    for token,session in list(SESSIONS.items()):
+                        if session.get('user_id')==user_id and not session.get('admin'):SESSIONS.pop(token,None)
+            record_admin_event(('Аккаунт помещён в архив' if archived else 'Аккаунт восстановлен из архива')+' клиента #'+str(user_id),True)
+            return self.reply(200,{'ok':True,'archived':archived,'reason':reason if archived else ''})
         if path=='/api/admin/client-access-key':
             s=self.require(True)
             if not s:return
