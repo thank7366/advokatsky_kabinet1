@@ -69,6 +69,16 @@ h1,h2,h3,p{margin-top:0}h1{font:200 27px/1.2 Inter,system-ui,sans-serif;letter-s
 <div class="stat"><b id="clientUnread">0</b><span>Непрочитанные</span></div>
 <div class="stat"><b id="clientNew">0</b><span>Регистрации за 7 дней</span></div>
 </div>
+<form id="clientCreate" class="box" style="margin-top:12px">
+<h3>Создать аккаунт клиента</h3>
+<div class="detail-grid">
+<label class="field"><span>Имя клиента</span><input name="name" maxlength="100" required></label>
+<label class="field"><span>Email</span><input name="email" type="email" maxlength="190" required></label>
+</div>
+<label class="field"><span>Контакт</span><input name="contact" maxlength="120" required></label>
+<button class="btn" type="submit">Создать аккаунт и ключ доступа</button>
+<p id="createClientNotice" class="sub" aria-live="polite"></p>
+</form>
 <div class="filters"><input id="clientSearch" class="filter-input" type="search" placeholder="Поиск клиента: имя, email, телефон, ID"><select id="clientSort" class="filter-select"><option value="new">Сначала новые</option><option value="active">Недавно обращались</option><option value="unread">Есть непрочитанные</option><option value="many">Больше заявок</option></select></div>
 <div class="grid" style="grid-template-columns:minmax(0,1fr) minmax(0,1.15fr)">
 <div><div id="clientList"></div></div>
