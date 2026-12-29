@@ -562,7 +562,7 @@ class H(BaseHTTPRequestHandler):
             s=self.require(True)
             if not s:return
             if not self.check_csrf(s,d):return
-            action=clean(d.get('action'),'20')
+            action=clean(d.get('action'),20)
             if action=='delete':
                 task_id=parse_positive_id(d.get('task_id'))
                 if task_id is None:return self.reply(400,{'error':'Некорректная задача.'})
