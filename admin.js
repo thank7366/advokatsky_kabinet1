@@ -1,4 +1,5 @@
 let csrf='',leads=[],messages=[],history=[],selected=0,onlyUnread=false,loading=false,lastLoadedAt=null;
+let knownClientMessageIds=new Set(),hasLoadedMessages=false,incomingNoticeTimer=0;
 const $=id=>document.getElementById(id);
 async function api(url,data){
  const r=await fetch(url,{method:data?'POST':'GET',headers:data?{'Content-Type':'application/json'}:{},body:data?JSON.stringify(data):undefined});
@@ -7,6 +8,25 @@ async function api(url,data){
 function esc(s){return String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
 function unreadFor(id){return messages.filter(m=>m.lead_id===id&&m.sender==='client'&&!m.seen).length}
 function statusClass(s){return s==='Завершена'?'done':s==='Ожидает клиента'?'wait':s==='В работе'?'work':''}
+function showIncomingNotice(message){
+ let notice=$('incomingNotice');
+ if(!notice){
+  const style=document.createElement('style');
+  style.textContent='#incomingNotice{position:fixed;z-index:60;right:20px;bottom:20px;max-width:min(420px,calc(100vw - 40px));padding:15px 18px;border:1px solid #b9c2cc88;border-radius:8px;background:#101418;color:#eef2f6;box-shadow:0 16px 50px #0009;text-align:left;cursor:pointer}#incomingNotice strong{display:block;color:#b8d8ea;margin-bottom:4px}#incomingNotice span{display:block;color:#cbd2d9;font-size:13px;overflow-wrap:anywhere}#incomingNotice[hidden]{display:none!important}';
+  document.head.append(style);
+  notice=document.createElement('button');notice.type='button';notice.id='incomingNotice';notice.setAttribute('aria-live','polite');
+  const title=document.createElement('strong');title.textContent='Новое сообщение клиента';
+  const detail=document.createElement('span');notice.append(title,detail);
+  notice.addEventListener('click',()=>{const id=Number(notice.dataset.lead);notice.hidden=true;if(id)openLead(id)});
+  document.body.append(notice);
+ }
+ const lead=leads.find(item=>item.id===message.lead_id);
+ notice.dataset.lead=message.lead_id;
+ notice.querySelector('span').textContent='Заявка №'+message.lead_id+(lead?' · '+lead.name:'')+': '+String(message.body||'Вложение').slice(0,110);
+ notice.hidden=false;
+ clearTimeout(incomingNoticeTimer);
+ incomingNoticeTimer=setTimeout(()=>{notice.hidden=true},9000);
+}
 function render(){
  const total=messages.filter(m=>m.sender==='client'&&!m.seen).length;
  $('unreadTotal').textContent=total?total+' новых':'Нет новых сообщений';$('unreadTotal').classList.toggle('has-unread',total>0);
@@ -33,8 +53,6 @@ function render(){
  $('quickActions').classList.remove('hidden');$('quickStatus').value=l.status;$('statusNotice').textContent='';
  $('details').innerHTML='<div class="detail-grid"><div class="detail"><span>EMAIL</span><b>'+esc(l.email)+'</b></div><div class="detail"><span>КОНТАКТ</span><b>'+esc(l.contact)+'</b></div><div class="detail"><span>ТЕМА</span><b>'+esc(l.topic)+'</b></div><div class="detail"><span>СТАТУС</span><b>'+esc(l.status)+'</b></div></div><div class="detail" style="margin-top:8px"><span>ПЕРВОНАЧАЛЬНОЕ ОБРАЩЕНИЕ</span>'+esc(l.message)+'</div>';
  $('chat').innerHTML='';
- const attachments=messages.filter(m=>m.lead_id===selected&&m.attachment_id);
- if(attachments.length){const note=document.createElement('p');note.className='sub';note.textContent='Вложения доступны в переписке. Автоматическое антивирусное сканирование пока не подключено; не открывайте неизвестные файлы.';$('chat').append(note)}
  const events=history.filter(h=>h.lead_id===selected);
  const timeline=document.createElement('div');timeline.className='status-timeline';timeline.innerHTML='<b>История статуса</b>'+(events.length?events.map(h=>'<div class="status-event"><span>'+esc(h.old_status||'Создана')+' → '+esc(h.new_status)+'</span><small>'+new Date(h.created*1000).toLocaleString('ru-RU')+'</small></div>').join(''):'<small>Изменений пока нет.</small>');$('chat').append(timeline);
  const thread=messages.filter(m=>m.lead_id===selected);
@@ -48,7 +66,7 @@ function render(){
 }
 async function load(silent=false){
  if(loading)return;loading=true;$('refresh').disabled=true;
- try{const d=await api('/api/admin/data');leads=d.leads||[];messages=d.messages||[];history=d.history||[];render();lastLoadedAt=new Date();$('updated').textContent='Обновлено: '+lastLoadedAt.toLocaleTimeString('ru-RU');updateSettings(true)}
+ try{const d=await api('/api/admin/data');leads=d.leads||[];messages=d.messages||[];history=d.history||[];const incoming=messages.filter(m=>m.sender==='client');if(hasLoadedMessages){const fresh=incoming.filter(m=>!knownClientMessageIds.has(m.id));if(fresh.length)showIncomingNotice(fresh[fresh.length-1])}knownClientMessageIds=new Set(incoming.map(m=>m.id));hasLoadedMessages=true;render();lastLoadedAt=new Date();$('updated').textContent='Обновлено: '+lastLoadedAt.toLocaleTimeString('ru-RU');updateSettings(true)}
  catch(e){updateSettings(false,e.message);if(!silent)$('notice').textContent=e.message}
  finally{loading=false;$('refresh').disabled=false}
 }
