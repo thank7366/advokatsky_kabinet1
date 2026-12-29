@@ -201,6 +201,7 @@ $('toggleClientArchive').onclick=async()=>{
  try{
   await api('/api/admin/client-archive',{user_id:selectedClient,archived:archiving,reason,csrf});
   const refreshed=await api('/api/admin/clients');clients=refreshed.clients||[];
+  $('clientStateFilter').value=archiving?'archived':'active';
   renderClients();
   $('clientNotice').textContent=archiving?'Аккаунт помещён в архив. Все данные сохранены.':'Аккаунт восстановлен из архива.';
  }catch(e){$('clientNotice').textContent=e.message}
