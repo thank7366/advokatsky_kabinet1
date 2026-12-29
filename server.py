@@ -56,6 +56,7 @@ with conn() as c:
     CREATE TABLE IF NOT EXISTS attachments(id TEXT PRIMARY KEY,message_id INTEGER NOT NULL REFERENCES messages(id) ON DELETE CASCADE,filename TEXT NOT NULL,mime TEXT NOT NULL,path TEXT NOT NULL,size INTEGER NOT NULL);
     CREATE TABLE IF NOT EXISTS rate_limits(key TEXT PRIMARY KEY,hits TEXT NOT NULL,updated INTEGER NOT NULL);
     CREATE TABLE IF NOT EXISTS admin_events(id INTEGER PRIMARY KEY, event TEXT NOT NULL, success INTEGER NOT NULL, created INTEGER NOT NULL);
+    CREATE TABLE IF NOT EXISTS client_notes(id INTEGER PRIMARY KEY,user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,admin_label TEXT NOT NULL,body TEXT NOT NULL,created INTEGER NOT NULL);
     CREATE INDEX IF NOT EXISTS idx_leads_user_created ON leads(user_id,created DESC);
     CREATE INDEX IF NOT EXISTS idx_messages_lead_id ON messages(lead_id,id);
     CREATE INDEX IF NOT EXISTS idx_messages_unread ON messages(sender,seen,lead_id);
@@ -413,6 +414,17 @@ class H(BaseHTTPRequestHandler):
                 msgs=c.execute('SELECT m.*,a.id AS attachment_id,a.filename AS attachment_name,a.mime AS attachment_mime,a.size AS attachment_size FROM messages m LEFT JOIN attachments a ON a.message_id=m.id ORDER BY m.id').fetchall()
                 history=c.execute('SELECT lead_id,old_status,new_status,changed_by,created FROM status_history ORDER BY id').fetchall()
             return self.reply(200,{'leads':[dict(x) for x in rows],'messages':[dict(x) for x in msgs],'history':[dict(x) for x in history]})
+        if path=='/api/admin/client-notes':
+            s=self.require(True)
+            if not s:return
+            from urllib.parse import parse_qs
+            try:user_id=int(parse_qs(urlparse(self.path).query).get('user_id',[''])[0])
+            except (TypeError,ValueError):return self.reply(400,{'error':'Некорректный клиент'})
+            if user_id<=0:return self.reply(400,{'error':'Некорректный клиент'})
+            with conn() as c:
+                if not c.execute('SELECT id FROM users WHERE id=?',(user_id,)).fetchone():return self.reply(404,{'error':'Клиент не найден'})
+                rows=c.execute('SELECT id,admin_label,body,created FROM client_notes WHERE user_id=? ORDER BY id DESC',(user_id,)).fetchall()
+            return self.reply(200,{'notes':[dict(x) for x in rows]})
         if path=='/api/admin/clients':
             s=self.require(True)
             if not s:return
@@ -484,6 +496,19 @@ class H(BaseHTTPRequestHandler):
                     if not cur.rowcount:return self.reply(404,{'error':'Клиент не найден'})
             except sqlite3.IntegrityError:return self.reply(409,{'error':'Этот email уже используется другим аккаунтом.'})
             record_admin_event('Изменены данные клиента #'+str(user_id),True)
+            return self.reply(200,{'ok':True})
+        if path=='/api/admin/client-note':
+            s=self.require(True)
+            if not s:return
+            if not self.check_csrf(s,d):return
+            user_id=parse_positive_id(d.get('user_id'))
+            body=clean(d.get('body'),2000)
+            label=clean(d.get('admin_label'),'80') or 'Администратор'
+            if user_id is None or len(body)<2:return self.reply(400,{'error':'Заметка должна содержать хотя бы 2 символа.'})
+            with conn() as c:
+                if not c.execute('SELECT id FROM users WHERE id=?',(user_id,)).fetchone():return self.reply(404,{'error':'Клиент не найден'})
+                c.execute('INSERT INTO client_notes(user_id,admin_label,body,created) VALUES(?,?,?,?)',(user_id,label,body,int(time.time())))
+            record_admin_event('Добавлена внутренняя заметка клиенту #'+str(user_id),True)
             return self.reply(200,{'ok':True})
         if path=='/api/admin/client-status':
             s=self.require(True)
