@@ -70,6 +70,7 @@ async function loadRecoveryRequests(){
  const target=$('recoveryRequests');if(!target)return;
  try{
   const d=await api('/api/admin/access-recovery');recoveryRequests=d.requests||[];
+  const pending=recoveryRequests.filter(r=>r.status==='Ожидает проверки'||r.status==='Проверяется').length;$('tabClients').textContent=pending?'Клиенты и аккаунты · '+pending+' запрос(ов)':'Клиенты и аккаунты';
   target.innerHTML='';
   if(!recoveryRequests.length){target.innerHTML='<div class="empty">Новых запросов нет.</div>';return}
   recoveryRequests.forEach(r=>{
