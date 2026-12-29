@@ -131,7 +131,7 @@ async function openLead(id){
  try{await api('/api/admin/seen',{lead_id:id,csrf});await load()}
  catch(e){render();$('notice').textContent=e.message}
 }
-$('login').onsubmit=async e=>{e.preventDefault();try{const d=await api('/api/admin/login',Object.fromEntries(new FormData(e.target)));csrf=d.csrf;$('auth').classList.add('hidden');$('panel').classList.remove('hidden');await load()}catch(x){$('err').textContent=x.message}};
+$('login').onsubmit=async e=>{e.preventDefault();try{const d=await api('/api/admin/login',Object.fromEntries(new FormData(e.target)));csrf=d.csrf;window.adminCsrf=csrf;window.dispatchEvent(new Event('admin-authenticated'));$('auth').classList.add('hidden');$('panel').classList.remove('hidden');await load()}catch(x){$('err').textContent=x.message}};
 $('reply').onsubmit=async e=>{e.preventDefault();const button=e.target.querySelector('button');button.disabled=true;try{const d=Object.fromEntries(new FormData(e.target));await api('/api/admin/reply',{...d,lead_id:selected,csrf});$('notice').textContent='Ответ отправлен клиенту.';e.target.elements.body.value='';await load()}catch(x){$('notice').textContent=x.message}finally{button.disabled=false}};
 $('filterUnread').onclick=()=>{onlyUnread=!onlyUnread;render()};
 $('search').oninput=render;$('statusFilter').onchange=render;
