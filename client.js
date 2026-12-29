@@ -110,6 +110,46 @@ function rememberEmail(email,enabled){
   try{if(enabled)localStorage.setItem('cabinet_saved_email',email);else localStorage.removeItem('cabinet_saved_email')}catch(e){}
 }
 try{const saved=localStorage.getItem('cabinet_saved_email');if(saved){$('loginEmail').value=saved;$('registerEmail').value=saved}}catch(e){}
+let recoveryTicket='',recoveryEmail='';
+$('forgotAccessKey')?.addEventListener('click',()=>{
+ $('auth').classList.add('hidden');
+ $('recoveryPanel').classList.remove('hidden');
+ $('recoveryChat').classList.add('hidden');
+ $('recoveryNotice').textContent='';
+ $('recoveryForm').elements.email.value=$('loginEmail').value||'';
+});
+$('cancelRecovery')?.addEventListener('click',()=>{
+ $('recoveryPanel').classList.add('hidden');
+ $('auth').classList.remove('hidden');
+});
+$('recoveryForm')?.addEventListener('submit',async e=>{
+ e.preventDefault();
+ const button=e.target.querySelector('button[type="submit"]');button.disabled=true;
+ $('recoveryNotice').textContent='Отправка заявки…';
+ try{
+  const data=Object.fromEntries(new FormData(e.target));
+  const result=await api('/api/access-recovery',data);
+  recoveryTicket=result.ticket;recoveryEmail=data.email.trim().toLowerCase();
+  $('recoveryTicket').textContent=recoveryTicket;
+  $('recoveryChat').classList.remove('hidden');
+  $('recoveryForm').classList.add('hidden');
+  $('recoveryNotice').textContent=result.message||'Запрос отправлен.';
+  $('recoveryReply').textContent='Ожидается ответ администратора…';
+ }catch(x){$('recoveryNotice').textContent=x.message}
+ finally{button.disabled=false}
+});
+$('copyRecoveryTicket')?.addEventListener('click',async()=>{
+ try{await navigator.clipboard.writeText(recoveryTicket);$('recoveryNotice').textContent='Код заявки скопирован.'}
+ catch(e){$('recoveryNotice').textContent='Выделите код заявки и скопируйте вручную.'}
+});
+$('checkRecovery')?.addEventListener('click',async()=>{
+ if(!recoveryTicket||!recoveryEmail)return;
+ $('recoveryReply').textContent='Проверяем ответ…';
+ try{
+  const result=await api('/api/access-recovery-status?ticket='+encodeURIComponent(recoveryTicket)+'&email='+encodeURIComponent(recoveryEmail));
+  $('recoveryReply').textContent=result.reply||('Статус заявки: '+result.status+'. Ответа пока нет.');
+ }catch(x){$('recoveryReply').textContent=x.message}
+});
 $('login').onsubmit=async e=>{e.preventDefault();try{
  const d=Object.fromEntries(new FormData(e.target));d.remember=$('rememberEmail').checked;
  rememberEmail(d.email,$('rememberEmail').checked);
