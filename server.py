@@ -1,4 +1,5 @@
 import os, re, json, time, hmac, hashlib, secrets, sqlite3, threading, base64, uuid, logging, ipaddress, io, zipfile, smtplib
+import urllib.request
 from email.message import EmailMessage
 from contextlib import contextmanager
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
@@ -69,7 +70,6 @@ def send_new_lead_telegram(name,email,contact,topic,message,lead_id):
     text_msg=(f'🔔 Новая заявка на сайте адвокатского кабинета\\n\\n'
               f'Номер: #{lead_id}\\nИмя: {name}\\nEmail: {email}\\n'
               f'Контакт: {contact}\\nТема: {topic}\\n\\nТекст заявки:\\n{message}')
-    payload=json.dumps({'chat_id':'','text':text_msg},ensure_ascii=False).encode('utf-8')
     for chat_id in TELEGRAM_NOTIFY_IDS:
         try:
             body=json.dumps({'chat_id':chat_id,'text':text_msg},ensure_ascii=False).encode('utf-8')
