@@ -2,11 +2,11 @@ let csrf='',leads=[],messages=[],history=[],selected=0;
 const unreadByLead=new Set();
 let knownAdminMessageIds=new Set(),firstRefresh=true,toastTimer=0;
 const $=id=>document.getElementById(id);
-async function api(url,data){const r=await fetch(url,{method:data?'POST':'GET',headers:data?{'Content-Type':'application/json'}:{},body:data?JSON.stringify(data):undefined});const j=await r.json();if(!r.ok)throw Error(j.error||'Ошибка');return j}
+async function api(url,data){const r=await fetch(url,{method:data?'POST':'GET',credentials:'same-origin',cache:'no-store',headers:data?{'Content-Type':'application/json'}:{},body:data?JSON.stringify(data):undefined});let j={};try{j=await r.json()}catch{throw Error('Сервер вернул некорректный ответ. Обновите страницу и повторите попытку.')}if(!r.ok)throw Error(j.error||'Ошибка запроса ('+r.status+')');return j}
 function installNotice(){
   if($('replyNotice'))return;
   const style=document.createElement('style');
-  style.textContent='#replyNotice{position:fixed;z-index:50;right:20px;bottom:20px;max-width:min(420px,calc(100vw - 40px));padding:16px 18px;border:1px solid #d8b46a88;border-radius:12px;background:#101827;color:#fff;box-shadow:0 16px 50px #0008;display:none;cursor:pointer}#replyNotice strong{display:block;color:#d8b46a;margin-bottom:4px}#replyNotice.show{display:block;animation:replyIn .25s ease-out}@keyframes replyIn{from{opacity:0;transform:translateY(10px)}to{opacity:1;transform:none}}.unreadMark{display:inline-block;margin-left:6px;padding:2px 7px;border-radius:20px;background:#d8b46a;color:#172235;font-size:11px;font-weight:700}';
+  style.textContent='#replyNotice{position:fixed;z-index:50;right:20px;bottom:20px;max-width:min(420px,calc(100vw - 40px));padding:16px 18px;border:1px solid #b8d8ea88;border-radius:6px;background:#101418;color:#fff;box-shadow:0 16px 50px #0008;display:none;cursor:pointer}#replyNotice strong{display:block;color:#b8d8ea;margin-bottom:4px}#replyNotice.show{display:block;animation:replyIn .25s ease-out}@keyframes replyIn{from{opacity:0;transform:translateY(10px)}to{opacity:1;transform:none}}.unreadMark{display:inline-block;margin-left:6px;padding:2px 7px;border-radius:20px;background:#d8b46a;color:#172235;font-size:11px;font-weight:700}';
   document.head.append(style);
   const notice=document.createElement('button');
   notice.type='button';notice.id='replyNotice';notice.setAttribute('aria-live','polite');
@@ -66,12 +66,12 @@ function rememberEmail(email,enabled){
 }
 try{const saved=localStorage.getItem('cabinet_saved_email');if(saved){$('loginEmail').value=saved;$('registerEmail').value=saved}}catch(e){}
 $('login').onsubmit=async e=>{e.preventDefault();try{
- const d=Object.fromEntries(new FormData(e.target));d.remember=true;
+ const d=Object.fromEntries(new FormData(e.target));d.remember=$('rememberEmail').checked;
  rememberEmail(d.email,$('rememberEmail').checked);
  await api('/api/login',d);await enter()
 }catch(x){$('authError').textContent=x.message}};
 $('register').onsubmit=async e=>{e.preventDefault();try{
- const d=Object.fromEntries(new FormData(e.target));d.remember=true;
+ const d=Object.fromEntries(new FormData(e.target));d.remember=$('rememberRegisterEmail').checked;
  rememberEmail(d.email,$('rememberRegisterEmail').checked);
  const result=await api('/api/register',d);await enter();showAccessKey(result.access_code,'Это ваш персональный ключ. Скопируйте и сохраните его сейчас: повторно показать этот же ключ система не сможет.');
 }catch(x){$('authError').textContent=x.message}};
@@ -89,5 +89,6 @@ $('sendMessage').onsubmit=async e=>{e.preventDefault();try{
 $('logout').onclick=async()=>{await api('/api/logout',{csrf});location.reload()};
 const keyButton=document.createElement('button');keyButton.type='button';keyButton.className='btn';keyButton.textContent='Выпустить новый ключ доступа';keyButton.onclick=async()=>{if(!confirm('Старый пароль или ключ перестанет работать. Выпустить новый ключ?'))return;try{const result=await api('/api/access-key',{csrf});showAccessKey(result.access_code,'Новый ключ выпущен. Старый пароль/ключ больше не действует. Сохраните новый ключ сейчас.')}catch(e){$('keyIntro').textContent=e.message}};
 $('welcome').after(keyButton);
-(async()=>{try{await enter()}catch(e){}})();
-setInterval(()=>{if(!$('cabinet').classList.contains('hidden'))refresh().catch(()=>{})},12000);
+(async()=>{try{await enter()}catch(e){if(!$('cabinet').classList.contains('hidden'))$('leadNotice').textContent=e.message;else $('authError').textContent=e.message}})();
+setInterval(()=>{if(document.visibilityState==='visible'&&!$('cabinet').classList.contains('hidden'))refresh().catch(()=>{})},15000);
+document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'&&!$('cabinet').classList.contains('hidden'))refresh().catch(()=>{})});
