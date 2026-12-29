@@ -41,9 +41,7 @@ const $=(s,r=document)=>r.querySelector(s),$$=(s,r=document)=>Array.from(r.query
 function init(){
  const home=!!$(".hero")&&!!$("main");
  const bar=document.createElement("div");bar.id="fx-progress";document.body.append(bar);
- const top=document.createElement("button");top.id="fx-top";top.type="button";top.setAttribute("aria-label","Наверх");top.textContent="↑";document.body.append(top);
- top.addEventListener("click",()=>window.scrollTo({top:0,behavior:reduce?"auto":"smooth"}));
- const updateScroll=()=>{const max=document.documentElement.scrollHeight-innerHeight;const p=max>0?Math.min(100,scrollY/max*100):0;document.documentElement.style.setProperty("--fx-progress",p+"%");top.classList.toggle("fx-show",scrollY>500);document.body.classList.toggle("fx-header-scrolled",scrollY>30)};
+ const updateScroll=()=>{const max=document.documentElement.scrollHeight-innerHeight;const p=max>0?Math.min(100,scrollY/max*100):0;document.documentElement.style.setProperty("--fx-progress",p+"%");document.body.classList.toggle("fx-header-scrolled",scrollY>30)};
  addEventListener("scroll",updateScroll,{passive:true});addEventListener("resize",updateScroll,{passive:true});updateScroll();
  if(home){
   document.body.classList.add("fx-hero-ready");
@@ -53,8 +51,6 @@ function init(){
    hero.addEventListener("pointermove",e=>{const r=hero.getBoundingClientRect();px=(e.clientX-r.left)/r.width-.5;py=(e.clientY-r.top)/r.height-.5;if(!frame)frame=requestAnimationFrame(()=>{scene.style.transform="translate3d("+(-px*7)+"px,"+(-py*5)+"px,0)";frame=0})},{passive:true});
    hero.addEventListener("pointerleave",()=>{scene.style.transform=""},{passive:true});
   }
-  const contact=$('a[href^="tel:"]');
-  if(contact){const link=document.createElement("a");link.id="fx-contact";link.href=contact.href;link.setAttribute("aria-label","Связаться по телефону");link.textContent="☎";document.body.append(link)}
   const revealTargets=$$("main section,main .hero>div:first-child,main .cases article,main .pr>div,main details");
   if(!reduce&&"IntersectionObserver"in window){
    const io=new IntersectionObserver(entries=>entries.forEach(e=>{if(e.isIntersecting){e.target.classList.add("fx-in");io.unobserve(e.target)}}),{threshold:.08,rootMargin:"0px 0px -35px 0px"});
