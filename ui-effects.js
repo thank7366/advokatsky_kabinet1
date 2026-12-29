@@ -5,7 +5,7 @@ const weak=(navigator.deviceMemory||8)<=4||(navigator.hardwareConcurrency||8)<=4
 const css=document.createElement("style");
 css.textContent=\`
 :root{--fx-progress:0%;--fx-ease:cubic-bezier(.22,.7,.2,1);--fx-accent:var(--ice,var(--silver,#b9c2cc))}
-#fx-progress{position:fixed;z-index:9999;top:0;left:0;width:var(--fx-progress);height:2px;background:var(--fx-accent);pointer-events:none;transform-origin:left;box-shadow:0 0 10px color-mix(in srgb,var(--fx-accent) 35%,transparent)}
+#fx-progress{position:fixed;z-index:9999;top:0;left:0;width:100%;height:2px;transform:scaleX(var(--fx-scale,0));background:var(--fx-accent);pointer-events:none;transform-origin:left;box-shadow:0 0 10px color-mix(in srgb,var(--fx-accent) 35%,transparent)}
 .fx-reveal{opacity:0;transform:translate3d(0,22px,0);transition:opacity .72s var(--fx-ease),transform .72s var(--fx-ease);transition-delay:var(--fx-delay,0ms)}
 .fx-reveal.fx-in{opacity:1;transform:none}
 .fx-cascade>*{--fx-delay:0ms}
@@ -23,10 +23,10 @@ css.textContent=\`
 .fx-spotlight{background-image:radial-gradient(300px circle at var(--fx-x,50%) var(--fx-y,50%),color-mix(in srgb,var(--fx-accent) 11%,transparent),transparent 72%),linear-gradient(150deg,#ffffff0e,#ffffff03)}
 .fx-card-tilt{transform-style:preserve-3d;will-change:transform}
 .fx-cursor-glow{position:fixed;z-index:1;left:0;top:0;width:240px;height:240px;border-radius:50%;pointer-events:none;opacity:0;background:radial-gradient(circle,color-mix(in srgb,var(--fx-accent) 10%,transparent),transparent 68%);filter:blur(10px);transform:translate3d(-50%,-50%,0);transition:opacity .25s}
-.fx-preload{position:fixed;inset:0;z-index:10000;background:var(--black,#0a0b0d);pointer-events:none;clip-path:inset(0 0 0 0);transition:clip-path .75s cubic-bezier(.76,0,.24,1)}
+.fx-preload{position:fixed;inset:0;z-index:10000;background:var(--black,#0a0b0d);pointer-events:none;clip-path:inset(0 0 0 0);transform .75s cubic-bezier(.76,0,.24,1);transform-origin:top}
 .fx-preload:before,.fx-preload:after{content:"";position:absolute;left:0;right:0;height:1px;background:var(--fx-accent);opacity:.5}
 .fx-preload:before{top:50%}.fx-preload:after{top:calc(50% + 5px);opacity:.18}
-.fx-preload.fx-done{clip-path:inset(0 0 100% 0)}
+.fx-preload.fx-done{transform:scaleY(0)}
 .fx-preload span{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);font:500 11px/1.5 Inter,system-ui,sans-serif;letter-spacing:.22em;color:var(--silver,#b9c2cc);white-space:nowrap;transition:opacity .25s}
 .fx-preload.fx-done span{opacity:0}
 .fx-ripple{position:absolute;width:10px;height:10px;border-radius:50%;background:color-mix(in srgb,var(--fx-accent) 24%,transparent);pointer-events:none;transform:translate(-50%,-50%) scale(0);animation:fx-ripple .55s ease-out forwards}
@@ -46,8 +46,8 @@ css.textContent=\`
 \`;
 document.head.append(css);
 const $=(s,r=document)=>r.querySelector(s),$$=(s,r=document)=>Array.from(r.querySelectorAll(s));
-function preload(home){if(!home||reduce||document.readyState==="complete")return;const loader=document.createElement("div");loader.className="fx-preload";const label=document.createElement("span"),brand=$(".brand");label.textContent=brand?brand.textContent.trim().replace(/\\s+/g," "):"АДВОКАТСКИЙ КАБИНЕТ";loader.append(label);document.body.append(loader);let ended=false;const done=()=>{if(ended)return;ended=true;loader.classList.add("fx-done");setTimeout(()=>loader.remove(),800)};addEventListener("load",done,{once:true});setTimeout(done,900)}
-function scrollProgress(){let queued=false;const update=()=>{const max=document.documentElement.scrollHeight-innerHeight,p=max>0?Math.min(100,scrollY/max*100):0;document.documentElement.style.setProperty("--fx-progress",p+"%");document.body.classList.toggle("fx-header-scrolled",scrollY>30);queued=false};const request=()=>{if(!queued){queued=true;requestAnimationFrame(update)}};addEventListener("scroll",request,{passive:true});addEventListener("resize",request,{passive:true});update()}
+function preload(home){if(!home||reduce||document.readyState==="complete")return;const loader=document.createElement("div");loader.className="fx-preload";const label=document.createElement("span"),brand=$(".brand");label.textContent=brand?brand.textContent.trim().replace(/\s+/g," "):"АДВОКАТСКИЙ КАБИНЕТ";loader.append(label);document.body.append(loader);let ended=false;const done=()=>{if(ended)return;ended=true;loader.classList.add("fx-done");setTimeout(()=>loader.remove(),800)};addEventListener("load",done,{once:true});setTimeout(done,900)}
+function scrollProgress(){let queued=false;const update=()=>{const max=document.documentElement.scrollHeight-innerHeight,p=max>0?Math.min(100,scrollY/max*100):0;document.documentElement.style.setProperty("--fx-scale",String(p/100));document.body.classList.toggle("fx-header-scrolled",scrollY>30);queued=false};const request=()=>{if(!queued){queued=true;requestAnimationFrame(update)}};addEventListener("scroll",request,{passive:true});addEventListener("resize",request,{passive:true});update()}
 function reveal(root,selector){const targets=$$(selector,root);if(!targets.length)return;if(reduce||!("IntersectionObserver"in window)){targets.forEach(el=>el.classList.add("fx-in"));return}const io=new IntersectionObserver(entries=>entries.forEach(e=>{if(e.isIntersecting){e.target.classList.add("fx-in");io.unobserve(e.target)}}),{threshold:.08,rootMargin:"0px 0px -32px 0px"});targets.forEach(el=>{el.classList.add("fx-reveal");io.observe(el)})}
 function images(root){$$("img",root).forEach(img=>{img.classList.add("fx-image");const done=()=>img.classList.add("fx-loaded");if(img.complete&&img.naturalWidth)done();else{img.addEventListener("load",done,{once:true});img.addEventListener("error",done,{once:true})}})}
 function pointerEffects(home){if(!fine||reduce||weak)return;const glow=document.createElement("div");glow.className="fx-cursor-glow";document.body.append(glow);let x=0,y=0,gx=0,gy=0,raf=0;const tick=()=>{gx+=(x-gx)*.16;gy+=(y-gy)*.16;glow.style.transform="translate3d("+gx+"px,"+gy+"px,0) translate(-50%,-50%)";raf=0};addEventListener("pointermove",e=>{x=e.clientX;y=e.clientY;glow.style.opacity="1";if(!raf)raf=requestAnimationFrame(tick)},{passive:true});addEventListener("pointerleave",()=>glow.style.opacity="0");
