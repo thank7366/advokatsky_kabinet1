@@ -106,14 +106,15 @@ addEventListener('online',()=>updateSettings(!!lastLoadedAt));addEventListener('
 
 function clientDate(value){return value?new Date(value*1000).toLocaleDateString('ru-RU'):'—'}
 function renderClients(){
- const q=$('clientSearch').value.trim().toLocaleLowerCase('ru'),sort=$('clientSort').value;
- let rows=clients.filter(c=>[c.id,c.name,c.email,c.contact].join(' ').toLocaleLowerCase('ru').includes(q));
+ const q=$('clientSearch').value.trim().toLocaleLowerCase('ru'),sort=$('clientSort').value,state=$('clientStateFilter').value;
+ let rows=clients.filter(c=>(state==='all'||(state==='archived'?!!c.archived:!c.archived))&&[c.id,c.name,c.email,c.contact].join(' ').toLocaleLowerCase('ru').includes(q));
  if(sort==='active')rows.sort((a,b)=>(b.last_lead||0)-(a.last_lead||0));
  else if(sort==='unread')rows.sort((a,b)=>b.unread_count-a.unread_count||b.created-a.created);
  else if(sort==='many')rows.sort((a,b)=>b.lead_count-a.lead_count||b.created-a.created);
  else rows.sort((a,b)=>b.created-a.created);
  $('clientTotal').textContent=clients.length;
  $('clientWithLeads').textContent=clients.filter(c=>c.lead_count>0).length;
+ $('clientArchived').textContent=clients.filter(c=>c.archived).length;
  $('clientUnread').textContent=clients.reduce((n,c)=>n+c.unread_count,0);
  const week=Date.now()/1000-7*86400;
  $('clientNew').textContent=clients.filter(c=>c.created>=week).length;
@@ -121,18 +122,23 @@ function renderClients(){
  if(!rows.length){$('clientList').innerHTML='<div class="empty">Клиенты не найдены.</div>';return}
  rows.forEach(c=>{
   const e=document.createElement('button');e.type='button';e.className='item'+(selectedClient===c.id?' active':'');e.style.cssText='display:block;width:100%;text-align:left;color:inherit;background:transparent;font:inherit';
-  e.innerHTML='<div class="item-head"><b>'+esc(c.name)+'</b>'+(c.banned?'<span class="status">ЗАБЛОКИРОВАН</span>':(c.unread_count?'<span class="unread-badge">'+c.unread_count+' новых</span>':''))+'</div><div class="item-topic">'+esc(c.email)+'</div><div class="toolbar"><small>№'+c.id+' · '+c.lead_count+' заявок · регистрация '+clientDate(c.created)+'</small></div>';
+  e.innerHTML='<div class="item-head"><b>'+esc(c.name)+'</b>'+(c.archived?'<span class="status">АРХИВ</span>':(c.banned?'<span class="status">ЗАБЛОКИРОВАН</span>':(c.unread_count?'<span class="unread-badge">'+c.unread_count+' новых</span>':'')))+'</div><div class="item-topic">'+esc(c.email)+'</div><div class="toolbar"><small>№'+c.id+' · '+c.lead_count+' заявок · регистрация '+clientDate(c.created)+'</small></div>';
   e.onclick=()=>selectClient(c.id);$('clientList').append(e);
  });
  const c=clients.find(x=>x.id===selectedClient);
  if(!c){$('clientEmpty').classList.remove('hidden');$('clientDetails').classList.add('hidden');return}
  $('clientEmpty').classList.add('hidden');$('clientDetails').classList.remove('hidden');
  $('clientTitle').textContent='Клиент: '+c.name+' · №'+c.id;
- $('clientMeta').innerHTML='<div class="detail"><span>EMAIL</span><b>'+esc(c.email)+'</b></div><div class="detail"><span>КОНТАКТ</span><b>'+esc(c.contact)+'</b></div><div class="detail"><span>РЕГИСТРАЦИЯ</span><b>'+clientDate(c.created)+'</b></div><div class="detail"><span>ПОСЛЕДНЯЯ ЗАЯВКА</span><b>'+clientDate(c.last_lead)+'</b></div><div class="detail"><span>ЗАЯВОК</span><b>'+c.lead_count+'</b></div><div class="detail"><span>НЕПРОЧИТАННЫХ СООБЩЕНИЙ</span><b>'+c.unread_count+'</b></div>';
+ $('clientMeta').innerHTML='<div class="detail"><span>EMAIL</span><b>'+esc(c.email)+'</b></div><div class="detail"><span>КОНТАКТ</span><b>'+esc(c.contact)+'</b></div><div class="detail"><span>РЕГИСТРАЦИЯ</span><b>'+clientDate(c.created)+'</b></div><div class="detail"><span>ПОСЛЕДНЯЯ ЗАЯВКА</span><b>'+clientDate(c.last_lead)+'</b></div><div class="detail"><span>ЗАЯВОК</span><b>'+c.lead_count+'</b></div><div class="detail"><span>НЕПРОЧИТАННЫХ СООБЩЕНИЙ</span><b>'+c.unread_count+'</b></div><div class="detail"><span>АКТИВНЫХ СЕССИЙ</span><b>'+c.active_sessions+'</b></div><div class="detail"><span>СОСТОЯНИЕ АККАУНТА</span><b>'+(c.archived?'В архиве':(c.banned?'Заблокирован':'Активен'))+'</b></div>';
  $('clientTitle').textContent='Клиент: '+c.name+' · №'+c.id+(c.banned?' · ЗАБЛОКИРОВАН':'');
  $('toggleClientBan').textContent=c.banned?'Разблокировать клиента':'Заблокировать клиента';
  $('toggleClientBan').classList.toggle('danger',!c.banned);
+ $('toggleClientBan').disabled=!!c.archived;
+ $('toggleClientArchive').textContent=c.archived?'Вернуть из архива':'Переместить в архив';
+ $('toggleClientArchive').classList.toggle('danger',!c.archived);
  if(c.banned){const note=document.createElement('div');note.className='detail';note.innerHTML='<span>СТАТУС ДОСТУПА</span><b>Заблокирован · '+esc(c.ban_reason||'Причина не указана')+'</b>';$('clientMeta').append(note)}
+ if(c.archived){const note=document.createElement('div');note.className='detail';note.innerHTML='<span>АРХИВ</span><b>'+esc(c.archived_reason||'Причина не указана')+'</b>';$('clientMeta').append(note)}
+ loadClientHistory(c.id);
 
  const f=$('clientEdit');f.elements.name.value=c.name;f.elements.email.value=c.email;f.elements.contact.value=c.contact;
  $('clientPreview').href='/account?admin_preview=1&user_id='+encodeURIComponent(c.id);
@@ -149,7 +155,7 @@ function renderClients(){
 function selectClient(id){selectedClient=id;$('clientNotice').textContent='';$('newClientKey').classList.add('hidden');renderClients()}
 $('tabLeads').onclick=()=>{$('leadsPanel').classList.remove('hidden');$('clientsPanel').classList.add('hidden');$('tabLeads').classList.remove('secondary');$('tabClients').classList.add('secondary')};
 $('tabClients').onclick=()=>{$('leadsPanel').classList.add('hidden');$('clientsPanel').classList.remove('hidden');$('tabClients').classList.remove('secondary');$('tabLeads').classList.add('secondary');renderClients()};
-$('clientSearch').oninput=renderClients;$('clientSort').onchange=renderClients;
+$('clientSearch').oninput=renderClients;$('clientSort').onchange=renderClients;$('clientStateFilter').onchange=renderClients;
 $('clientCreate').onsubmit=async e=>{
  e.preventDefault();const button=e.target.querySelector('button[type="submit"]');button.disabled=true;$('createClientNotice').textContent='Создание аккаунта…';
  try{
@@ -185,6 +191,31 @@ $('toggleClientBan').onclick=async()=>{
  }catch(e){$('clientNotice').textContent=e.message}
  finally{button.disabled=false}
 };
+$('toggleClientArchive').onclick=async()=>{
+ const c=clients.find(x=>x.id===selectedClient);if(!c)return;
+ const archiving=!c.archived;
+ let reason='';
+ if(archiving){reason=prompt('Укажите причину переноса аккаунта в архив:', 'Обращение завершено')||'';if(!reason.trim()){$('clientNotice').textContent='Архивация отменена: укажите причину.';return}}
+ if(!confirm(archiving?'Переместить аккаунт в архив? История, заявки и заметки сохранятся, вход клиента будет приостановлен.':'Вернуть аккаунт из архива и разрешить вход клиенту?'))return;
+ const button=$('toggleClientArchive');button.disabled=true;$('clientNotice').textContent=archiving?'Перенос в архив…':'Восстановление аккаунта…';
+ try{
+  await api('/api/admin/client-archive',{user_id:selectedClient,archived:archiving,reason,csrf});
+  const refreshed=await api('/api/admin/clients');clients=refreshed.clients||[];
+  renderClients();
+  $('clientNotice').textContent=archiving?'Аккаунт помещён в архив. Все данные сохранены.':'Аккаунт восстановлен из архива.';
+ }catch(e){$('clientNotice').textContent=e.message}
+ finally{button.disabled=false}
+};
+async function loadClientHistory(userId){
+ const target=$('clientHistory');if(!target)return;
+ target.innerHTML='<div class="empty">Загрузка истории…</div>';
+ try{
+  const d=await api('/api/admin/client-history?user_id='+encodeURIComponent(userId));
+  if(userId!==selectedClient)return;
+  const rows=d.events||[];
+  target.innerHTML=rows.length?rows.map(item=>'<article class="msg"><small>'+esc(item.admin_label)+' · '+new Date(item.created*1000).toLocaleString('ru-RU')+'</small><div><b>'+esc(item.action)+'</b>'+(item.reason?'<p>'+esc(item.reason)+'</p>':'')+'</div></article>').join(''):'<div class="empty">История блокировок и архивации пока пуста.</div>';
+ }catch(e){target.innerHTML='<div class="empty">'+esc(e.message)+'</div>'}
+}
 $('resetClientKey').onclick=async()=>{
  const c=clients.find(x=>x.id===selectedClient);if(!c)return;
  if(!confirm('Выпустить новый ключ для '+c.name+'? Старый ключ перестанет работать, а все его сессии завершатся.'))return;
