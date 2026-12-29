@@ -531,6 +531,31 @@ class H(BaseHTTPRequestHandler):
                     except Exception as exc:LOGGER.error('Recovery notification failed (%s).',type(exc).__name__)
             record_admin_event('Запрос нового ключа доступа от клиента #'+str(user['id']),True)
             return self.reply(200,{'ok':True,'ticket':ticket,'message':'Заявка отправлена администратору.'})
+        if path=='/api/admin/lead-access-key':
+            s=self.require(True)
+            if not s:return
+            if not self.check_csrf(s,d):return
+            lead_id=parse_positive_id(d.get('lead_id'))
+            if lead_id is None:return self.reply(400,{'error':'Некорректная заявка.'})
+            with conn() as c:
+                lead=c.execute("SELECT l.user_id,l.topic,u.archived,u.banned FROM leads l JOIN users u ON u.id=l.user_id WHERE l.id=?",(lead_id,)).fetchone()
+                if not lead:return self.reply(404,{'error':'Заявка не найдена.'})
+                if lead['topic']!='Восстановление ключа доступа':return self.reply(400,{'error':'Это не заявка на восстановление доступа.'})
+                if lead['archived'] or lead['banned']:return self.reply(403,{'error':'Нельзя выдать ключ заблокированному или архивному аккаунту.'})
+                recovery=c.execute("SELECT id FROM access_recovery_requests WHERE user_id=? ORDER BY id DESC LIMIT 1",(lead['user_id'],)).fetchone()
+                if not recovery:return self.reply(404,{'error':'Связанный запрос восстановления не найден.'})
+                access_code=make_access_code()
+                salt=secrets.token_bytes(16);digest=pw_hash(access_code,salt)
+                reply='Новый ключ доступа: '+access_code
+                c.execute('UPDATE users SET salt=?,pw=? WHERE id=?',(salt,digest,lead['user_id']))
+                c.execute('DELETE FROM sessions WHERE user_id=?',(lead['user_id'],))
+                c.execute("UPDATE access_recovery_requests SET reply=?,status='Ответ отправлен',replied=? WHERE id=?",(reply,int(time.time()),recovery['id']))
+                c.execute("INSERT INTO messages(lead_id,sender,body,created) VALUES(?,'admin',?,?)",(lead_id,'Администратор выпустил новый ключ доступа. Клиенту отправлено уведомление в окне восстановления ключа.',int(time.time())))
+            with LOCK:
+                for token,session in list(SESSIONS.items()):
+                    if session.get('user_id')==lead['user_id'] and not session.get('admin'):SESSIONS.pop(token,None)
+            record_admin_event('Выпущен ключ по общей заявке #'+str(lead_id),True)
+            return self.reply(200,{'ok':True,'message':'Новый ключ выпущен. Клиент увидит его в окне восстановления доступа.'})
         if path=='/api/admin/access-recovery-reply':
             s=self.require(True)
             if not s:return
