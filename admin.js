@@ -1,5 +1,5 @@
 let csrf='',leads=[],messages=[],history=[],clients=[],selected=0,selectedClient=0,onlyUnread=false,loading=false,lastLoadedAt=null;
-let knownClientMessageIds=new Set(),hasLoadedMessages=false,incomingNoticeTimer=0;
+let knownClientMessageIds=new Set(),hasLoadedMessages=false,knownLeadIds=new Set(),hasLoadedLeads=false,incomingNoticeTimer=0,loadedLeadNotesFor=0;
 const $=id=>document.getElementById(id);
 async function api(url,data){
  const r=await fetch(url,{method:data?'POST':'GET',credentials:'same-origin',cache:'no-store',headers:data?{'Content-Type':'application/json'}:{},body:data?JSON.stringify(data):undefined});
@@ -9,21 +9,23 @@ async function api(url,data){
 function esc(s){return String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
 function unreadFor(id){return messages.filter(m=>m.lead_id===id&&m.sender==='client'&&!m.seen).length}
 function statusClass(s){return s==='Завершена'?'done':s==='Ожидает клиента'?'wait':s==='В работе'?'work':''}
-function showIncomingNotice(message){
+function priorityLabel(p){return p==='Срочная'?'СРОЧНАЯ':p==='Высокая'?'ВЫСОКАЯ':'ОБЫЧНАЯ'}
+function showIncomingNotice(message,kind='message'){
  let notice=$('incomingNotice');
  if(!notice){
   const style=document.createElement('style');
   style.textContent='#incomingNotice{position:fixed;z-index:60;right:20px;bottom:20px;max-width:min(420px,calc(100vw - 40px));padding:15px 18px;border:1px solid #b9c2cc88;border-radius:8px;background:#101418;color:#eef2f6;box-shadow:0 16px 50px #0009;text-align:left;cursor:pointer}#incomingNotice strong{display:block;color:#b8d8ea;margin-bottom:4px}#incomingNotice span{display:block;color:#cbd2d9;font-size:13px;overflow-wrap:anywhere}#incomingNotice[hidden]{display:none!important}';
   document.head.append(style);
   notice=document.createElement('button');notice.type='button';notice.id='incomingNotice';notice.setAttribute('aria-live','polite');
-  const title=document.createElement('strong');title.textContent='Новое сообщение клиента';
+  const title=document.createElement('strong');title.textContent=kind==='lead'?'Новая заявка поступила':'Новое сообщение клиента';
   const detail=document.createElement('span');notice.append(title,detail);
   notice.addEventListener('click',()=>{const id=Number(notice.dataset.lead);notice.hidden=true;if(id)openLead(id)});
   document.body.append(notice);
  }
  const lead=leads.find(item=>item.id===message.lead_id);
  notice.dataset.lead=message.lead_id;
- notice.querySelector('span').textContent='Заявка №'+message.lead_id+(lead?' · '+lead.name:'')+': '+String(message.body||'Вложение').slice(0,110);
+ notice.querySelector('strong').textContent=kind==='lead'?'Новая заявка поступила':'Новое сообщение клиента';
+ notice.querySelector('span').textContent='Заявка №'+message.lead_id+(lead?' · '+lead.name:'')+': '+String(message.body||message.topic||'Открыть карточку заявки').slice(0,110);
  notice.hidden=false;
  clearTimeout(incomingNoticeTimer);
  incomingNoticeTimer=setTimeout(()=>{notice.hidden=true},9000);
@@ -34,6 +36,9 @@ function render(){
  $('statAll').textContent=leads.length;$('statNew').textContent=total;
  $('statWork').textContent=leads.filter(l=>l.status==='В работе').length;
  $('statDone').textContent=leads.filter(l=>l.status==='Завершена').length;
+ const weekAgo=Date.now()/1000-7*86400;
+ $('statWeek').textContent=leads.filter(l=>l.created>=weekAgo).length;
+ $('statUrgent').textContent=leads.filter(l=>l.priority==='Высокая'||l.priority==='Срочная').length;
  const q=$('search').value.trim().toLocaleLowerCase('ru'),st=$('statusFilter').value;
  const visible=leads.filter(l=>{
   const hay=[l.id,l.name,l.email,l.contact,l.topic,l.message,l.status].join(' ').toLocaleLowerCase('ru');
@@ -45,14 +50,14 @@ function render(){
  if(!visible.length){$('leads').innerHTML='<div class="empty">По заданным условиям заявки не найдены.</div>'}
  visible.forEach(l=>{
   const count=unreadFor(l.id),e=document.createElement('div');e.className='item'+(selected===l.id?' active':'');
-  e.innerHTML='<div class="item-head"><b>№'+l.id+' · '+esc(l.name)+'</b>'+(count?'<span class="unread-badge">'+count+' новых</span>':'')+'</div><div class="item-topic">'+esc(l.topic)+'</div><div class="toolbar"><span class="status '+statusClass(l.status)+'">'+esc(l.status)+'</span><small>'+new Date(l.created*1000).toLocaleString('ru-RU')+'</small></div>';
+  e.innerHTML='<div class="item-head"><b>№'+l.id+' · '+esc(l.name)+'</b>'+(count?'<span class="unread-badge">'+count+' новых</span>':'')+'</div><div class="item-topic">'+esc(l.topic)+'</div><div class="toolbar"><span class="status '+statusClass(l.status)+'">'+esc(l.status)+'</span><span class="status">'+priorityLabel(l.priority||'Обычная')+'</span><small>'+new Date(l.created*1000).toLocaleString('ru-RU')+'</small></div>';
   e.onclick=()=>openLead(l.id);$('leads').append(e)
  });
  const l=leads.find(x=>x.id===selected);
- if(!l){$('title').textContent='Выберите заявку';$('details').textContent='Откройте обращение слева, чтобы увидеть данные клиента и переписку.';$('chat').innerHTML='';$('reply').classList.add('hidden');$('quickActions').classList.add('hidden');return}
+ if(!l){loadedLeadNotesFor=0;$('leadNotesPanel').classList.add('hidden');$('title').textContent='Выберите заявку';$('details').textContent='Откройте обращение слева, чтобы увидеть данные клиента и переписку.';$('chat').innerHTML='';$('reply').classList.add('hidden');$('quickActions').classList.add('hidden');return}
  $('title').textContent='Заявка №'+l.id+' · '+l.name;
- $('quickActions').classList.remove('hidden');$('quickStatus').value=l.status;$('statusNotice').textContent='';
- $('details').innerHTML='<div class="toolbar" style="margin-bottom:10px"><a class="btn secondary" href="/account?admin_preview=1&user_id='+encodeURIComponent(l.user_id)+'" target="_blank" rel="noopener">Открыть личный кабинет клиента</a>'+(l.topic==='Восстановление ключа доступа'?' <button id="issueLeadAccessKey" type="button" class="btn">Отправить новый ключ доступа клиенту</button>':'')+'</div><div class="detail-grid"><div class="detail"><span>EMAIL</span><b>'+esc(l.email)+'</b></div><div class="detail"><span>КОНТАКТ</span><b>'+esc(l.contact)+'</b></div><div class="detail"><span>ТЕМА</span><b>'+esc(l.topic)+'</b></div><div class="detail"><span>СТАТУС</span><b>'+esc(l.status)+'</b></div></div><div class="detail" style="margin-top:8px"><span>ПЕРВОНАЧАЛЬНОЕ ОБРАЩЕНИЕ</span>'+esc(l.message)+'</div>';
+ $('quickActions').classList.remove('hidden');$('quickStatus').value=l.status;$('quickPriority').value=l.priority||'Обычная';$('statusNotice').textContent='';
+ $('details').innerHTML='<div class="toolbar" style="margin-bottom:10px"><a class="btn secondary" href="/account?admin_preview=1&user_id='+encodeURIComponent(l.user_id)+'" target="_blank" rel="noopener">Открыть личный кабинет клиента</a>'+(l.topic==='Восстановление ключа доступа'?' <button id="issueLeadAccessKey" type="button" class="btn">Отправить новый ключ доступа клиенту</button>':'')+'</div><div class="detail-grid"><div class="detail"><span>EMAIL</span><b>'+esc(l.email)+'</b></div><div class="detail"><span>КОНТАКТ</span><b>'+esc(l.contact)+'</b></div><div class="detail"><span>ТЕМА</span><b>'+esc(l.topic)+'</b></div><div class="detail"><span>СТАТУС</span><b>'+esc(l.status)+'</b></div><div class="detail"><span>ПРИОРИТЕТ</span><b>'+priorityLabel(l.priority||'Обычная')+'</b></div></div><div class="detail" style="margin-top:8px"><span>ПЕРВОНАЧАЛЬНОЕ ОБРАЩЕНИЕ</span>'+esc(l.message)+'</div>';
  if(l.topic==='Восстановление ключа доступа'){
   $('issueLeadAccessKey').onclick=async()=>{
    if(!confirm('Выпустить новый ключ? Старый ключ перестанет работать, а активные сеансы клиента будут завершены. Новый ключ появится у клиента в окне восстановления доступа.'))return;
@@ -62,6 +67,7 @@ function render(){
   };
  }
  $('chat').innerHTML='';
+ $('leadNotesPanel').classList.remove('hidden');loadLeadNotes(l.id);
  const events=history.filter(h=>h.lead_id===selected);
  const timeline=document.createElement('div');timeline.className='status-timeline';timeline.innerHTML='<b>История статуса</b>'+(events.length?events.map(h=>'<div class="status-event"><span>'+esc(h.old_status||'Создана')+' → '+esc(h.new_status)+'</span><small>'+new Date(h.created*1000).toLocaleString('ru-RU')+'</small></div>').join(''):'<small>Изменений пока нет.</small>');$('chat').append(timeline);
  const thread=messages.filter(m=>m.lead_id===selected);
@@ -116,12 +122,12 @@ $('recoveryReplyForm')?.addEventListener('submit',async e=>{
 });
 async function load(silent=false){
  if(loading)return;loading=true;$('refresh').disabled=true;
- try{const d=await api('/api/admin/data');leads=d.leads||[];messages=d.messages||[];history=d.history||[];try{const cd=await api('/api/admin/clients');clients=cd.clients||[];renderClients()}catch(clientError){$('clientList').innerHTML='<div class="empty">Не удалось загрузить список клиентов: '+esc(clientError.message)+'</div>'}const incoming=messages.filter(m=>m.sender==='client');if(hasLoadedMessages){const fresh=incoming.filter(m=>!knownClientMessageIds.has(m.id));if(fresh.length)showIncomingNotice(fresh[fresh.length-1])}knownClientMessageIds=new Set(incoming.map(m=>m.id));hasLoadedMessages=true;render();lastLoadedAt=new Date();$('updated').textContent='Обновлено: '+lastLoadedAt.toLocaleTimeString('ru-RU');updateSettings(true)}
+ try{const d=await api('/api/admin/data');leads=d.leads||[];messages=d.messages||[];history=d.history||[];try{const cd=await api('/api/admin/clients');clients=cd.clients||[];renderClients()}catch(clientError){$('clientList').innerHTML='<div class="empty">Не удалось загрузить список клиентов: '+esc(clientError.message)+'</div>'}if(hasLoadedLeads){const freshLeads=leads.filter(l=>!knownLeadIds.has(l.id));if(freshLeads.length){const latest=freshLeads.sort((a,b)=>b.created-a.created)[0];showIncomingNotice({lead_id:latest.id,topic:latest.topic,body:latest.message},'lead')}}knownLeadIds=new Set(leads.map(l=>l.id));hasLoadedLeads=true;const incoming=messages.filter(m=>m.sender==='client');if(hasLoadedMessages){const fresh=incoming.filter(m=>!knownClientMessageIds.has(m.id));if(fresh.length)showIncomingNotice(fresh[fresh.length-1])}knownClientMessageIds=new Set(incoming.map(m=>m.id));hasLoadedMessages=true;render();lastLoadedAt=new Date();$('updated').textContent='Обновлено: '+lastLoadedAt.toLocaleTimeString('ru-RU');updateSettings(true)}
  catch(e){updateSettings(false,e.message);if(!silent)$('notice').textContent=e.message}
  finally{loading=false;$('refresh').disabled=false}
 }
 async function openLead(id){
- selected=id;
+ selected=id;loadedLeadNotesFor=0;
  try{await api('/api/admin/seen',{lead_id:id,csrf});await load()}
  catch(e){render();$('notice').textContent=e.message}
 }
@@ -182,6 +188,27 @@ addEventListener('online',()=>updateSettings(!!lastLoadedAt));addEventListener('
 
 
 
+async function loadLeadNotes(leadId,force=false){
+ const target=$('leadNotes');if(!target)return;
+ if(loadedLeadNotesFor===leadId&&!force)return;
+ loadedLeadNotesFor=leadId;target.innerHTML='<div class="empty">Загрузка заметок…</div>';
+ try{const d=await api('/api/admin/lead-notes?lead_id='+encodeURIComponent(leadId));if(leadId!==selected)return;const rows=d.notes||[];target.innerHTML=rows.length?rows.map(n=>'<article class="msg"><small>'+esc(n.admin_label)+' · '+new Date(n.created*1000).toLocaleString('ru-RU')+'</small><div>'+esc(n.body)+'</div></article>').join(''):'<div class="empty">Заметок по этой заявке пока нет.</div>'}
+ catch(e){target.innerHTML='<div class="empty">'+esc(e.message)+'</div>'}
+}
+$('leadNoteForm').onsubmit=async e=>{
+ e.preventDefault();if(!selected)return;const body=e.target.elements.body.value.trim();if(body.length<2)return;
+ const button=e.target.querySelector('button[type="submit"]');button.disabled=true;$('leadNoteNotice').textContent='Сохраняем заметку…';
+ try{await api('/api/admin/lead-note',{lead_id:selected,body,csrf});e.target.reset();$('leadNoteNotice').textContent='Заметка сохранена.';loadedLeadNotesFor=0;await loadLeadNotes(selected,true)}
+ catch(error){$('leadNoteNotice').textContent=error.message}
+ finally{button.disabled=false}
+};
+$('revokeAdminSessions').onclick=async()=>{
+ if(!confirm('Завершить все другие активные сессии администратора? Текущая сессия останется активной.'))return;
+ const button=$('revokeAdminSessions');button.disabled=true;$('sessionActionNotice').textContent='Завершаем другие сессии…';
+ try{const d=await api('/api/admin/revoke-sessions',{csrf});$('sessionActionNotice').textContent='Завершено сессий: '+d.revoked+'. Текущая сессия сохранена.'}
+ catch(error){$('sessionActionNotice').textContent=error.message}
+ finally{button.disabled=false}
+};
 function clientDate(value){return value?new Date(value*1000).toLocaleDateString('ru-RU'):'—'}
 function renderClients(){
  const q=$('clientSearch').value.trim().toLocaleLowerCase('ru'),sort=$('clientSort').value,state=$('clientStateFilter').value;
@@ -337,8 +364,8 @@ function exportCsv(){
   const hay=[l.id,l.name,l.email,l.contact,l.topic,l.message,l.status].join(' ').toLocaleLowerCase('ru');
   return (!q||hay.includes(q))&&(!st||l.status===st)&&(!onlyUnread||unreadFor(l.id)>0)
  });
- const columns=['Номер','Дата','Имя','Email','Контакт','Тема','Статус','Обращение'];
- const data=rows.map(l=>[l.id,new Date(l.created*1000).toLocaleString('ru-RU'),l.name,l.email,l.contact,l.topic,l.status,l.message]);
+ const columns=['Номер','Дата','Имя','Email','Контакт','Тема','Статус','Приоритет','Обращение'];
+ const data=rows.map(l=>[l.id,new Date(l.created*1000).toLocaleString('ru-RU'),l.name,l.email,l.contact,l.topic,l.status,l.priority||'Обычная',l.message]);
  const csv='\uFEFF'+[columns,...data].map(row=>row.map(csvCell).join(';')).join('\r\n');
  const blob=new Blob([csv],{type:'text/csv;charset=utf-8'});
  const url=URL.createObjectURL(blob),a=document.createElement('a');
@@ -372,6 +399,13 @@ $('copyLead').onclick=async()=>{
  }catch(e){$('statusNotice').textContent='Не удалось скопировать. Проверьте разрешение браузера.'}
 };
 
+$('saveQuickPriority').onclick=async()=>{
+ if(!selected)return;
+ const button=$('saveQuickPriority');button.disabled=true;$('statusNotice').textContent='Сохраняем приоритет…';
+ try{await api('/api/admin/priority',{lead_id:selected,priority:$('quickPriority').value,csrf});$('statusNotice').textContent='Приоритет сохранён.';await load()}
+ catch(e){$('statusNotice').textContent=e.message}
+ finally{button.disabled=false}
+};
 $('saveQuickStatus').onclick=async()=>{
  if(!selected)return;
  const button=$('saveQuickStatus');button.disabled=true;$('statusNotice').textContent='Сохранение…';
