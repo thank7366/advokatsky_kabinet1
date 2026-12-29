@@ -25,9 +25,9 @@ h1,h2,h3,p{margin-top:0}h1{font:200 27px/1.2 Inter,system-ui,sans-serif;letter-s
 #chat{margin:14px 0}.empty{padding:24px 12px;text-align:center;color:#9aa4ae;border:1px dashed #b9c2cc45;border-radius:5px}.section-title{display:flex;justify-content:space-between;gap:10px;align-items:center}.updated{font-size:11px;color:#9aa4ae}.reply-box{border-top:1px solid var(--line);padding-top:14px;margin-top:16px}
 @media(max-width:850px){.grid{grid-template-columns:1fr}.stats{grid-template-columns:repeat(2,minmax(0,1fr))}.wrap{margin:16px auto}.box{padding:16px}}
 @media(max-width:480px){.filters{grid-template-columns:1fr}.detail-grid{grid-template-columns:1fr}.top{padding:14px 16px}.brand{font-size:12px}.stats{gap:8px}.stat{padding:11px}.stat b{font-size:21px}}
-</style></head>
+\n.module-table{width:100%;border-collapse:collapse}.module-table th,.module-table td{padding:10px;border-bottom:1px solid #b9c2cc24;text-align:left;vertical-align:top}.module-table th{color:#9aa4ae;font-size:11px;text-transform:uppercase}.module-table td{overflow-wrap:anywhere}@media(max-width:850px){.module-table{font-size:12px}.module-table th,.module-table td{padding:7px}}\n</style></head>
 <body>
-<header class="top"><b class="brand">§ АДВОКАТ · ПАНЕЛЬ УПРАВЛЕНИЯ</b><div class="toolbar"><a href="/admin5" class="btn secondary">CABINET 5.0 ↗</a><a href="/">Открыть сайт ↗</a></div></header>
+<header class="top"><b class="brand">§ АДВОКАТ · ПАНЕЛЬ УПРАВЛЕНИЯ</b><div class="toolbar"><a href="/">Открыть сайт ↗</a></div></header>
 <main class="wrap">
 <section id="auth" class="box" style="max-width:460px;margin:50px auto">
 <h1>Вход администратора</h1><p class="sub">Защищённый доступ к обращениям клиентов.</p>
@@ -48,7 +48,7 @@ h1,h2,h3,p{margin-top:0}h1{font:200 27px/1.2 Inter,system-ui,sans-serif;letter-s
 </div>
 <nav class="toolbar" aria-label="Разделы панели" style="margin:0 0 16px">
 <button id="tabLeads" type="button" class="btn">Заявки и переписка</button>
-<button id="tabClients" type="button" class="btn secondary">Клиенты и аккаунты</button>
+<button id="tabClients" type="button" class="btn secondary">Клиенты и аккаунты</button>\n<button id="tabTasks" type="button" class="btn secondary">Календарь и задачи</button>\n<button id="tabDocuments" type="button" class="btn secondary">Документы</button>\n<button id="tabFinance" type="button" class="btn secondary">Финансы</button>\n<button id="tabAnalytics" type="button" class="btn secondary">Аналитика и журнал</button>
 </nav>
 <div class="grid" id="leadsPanel">
 <section class="box">
@@ -114,6 +114,19 @@ h1,h2,h3,p{margin-top:0}h1{font:200 27px/1.2 Inter,system-ui,sans-serif;letter-s
 <form id="clientNoteForm"><label class="field"><span>Новая заметка</span><textarea name="body" maxlength="2000" required placeholder="Например: договорились связаться после получения документов…"></textarea></label><button class="btn" type="submit">Сохранить заметку</button><p id="clientNoteNotice" class="sub" aria-live="polite"></p></form></div>
 </div></div>
 </section>
+
+<section id="tasksPanel" class="box hidden">
+ <div class="section-title"><div><h2>Календарь и задачи</h2><p class="sub">Сроки, поручения и задачи по обращениям. Напоминания работают, пока панель открыта.</p></div><button id="tasksRefresh" type="button" class="btn secondary">Обновить</button></div>
+ <div class="stats"><div class="stat"><b id="taskOpenCount">0</b><span>Активных задач</span></div><div class="stat"><b id="taskLateCount">0</b><span>Просрочено</span></div><div class="stat"><b id="taskDoneCount">0</b><span>Завершено</span></div></div>
+ <div class="grid"><section class="box"><h3>Список задач</h3><div id="moduleTasksList"><div class="empty">Загрузка…</div></div></section><section class="box"><h3 id="moduleTaskFormTitle">Новая задача</h3><form id="moduleTaskForm"><input type="hidden" name="task_id"><label class="field"><span>Название</span><input name="title" maxlength="120" required></label><label class="field"><span>Описание</span><textarea name="details" maxlength="2000" rows="3"></textarea></label><label class="field"><span>Срок</span><input name="due_at" type="datetime-local"></label><div class="detail-grid"><label class="field"><span>Приоритет</span><select name="priority"><option>Обычная</option><option>Высокая</option><option>Срочная</option></select></label><label class="field"><span>Связанная заявка №</span><input name="lead_id" type="number" min="1"></label></div><div class="toolbar"><button class="btn" type="submit">Сохранить задачу</button><button class="btn secondary" id="moduleTaskClear" type="button">Очистить</button></div><p id="moduleTaskNotice" class="sub" aria-live="polite"></p></form></section></div>
+</section>
+<section id="documentsPanel" class="box hidden"><div class="section-title"><div><h2>Документы и вложения</h2><p class="sub">Все файлы, которые клиенты прикрепили к переписке. Доступ защищён администраторской сессией.</p></div><button id="documentsRefresh" type="button" class="btn secondary">Обновить</button></div><div id="moduleDocumentsList"><div class="empty">Загрузка…</div></div></section>
+<section id="financePanel" class="box hidden">
+ <div class="section-title"><div><h2>Финансовый центр</h2><p class="sub">Внутренний учёт поступлений и расходов. Записи не списывают деньги и не подключают платёжные системы.</p></div><button id="financeRefresh" type="button" class="btn secondary">Обновить</button></div>
+ <div class="stats"><div class="stat"><b id="financeIncome">0 ₽</b><span>Поступления</span></div><div class="stat"><b id="financeExpense">0 ₽</b><span>Расходы</span></div><div class="stat"><b id="financeBalance">0 ₽</b><span>Баланс</span></div></div>
+ <div class="grid"><section class="box"><h3>Добавить операцию</h3><form id="financeForm"><label class="field"><span>Клиент</span><select name="user_id" id="financeClient" required><option value="">Выберите клиента</option></select></label><label class="field"><span>Тип</span><select name="kind"><option value="income">Поступление</option><option value="expense">Расход</option></select></label><label class="field"><span>Сумма</span><input name="amount" type="number" min="0.01" max="10000000" step="0.01" required></label><label class="field"><span>Заявка № (необязательно)</span><input name="lead_id" type="number" min="1"></label><label class="field"><span>Комментарий</span><textarea name="description" maxlength="250" rows="2"></textarea></label><label class="field"><span>Дата операции</span><input name="occurred_at" type="date"></label><button class="btn" type="submit">Сохранить операцию</button><p id="financeNotice" class="sub" aria-live="polite"></p></form></section><section class="box"><h3>История операций</h3><div id="financeTransactions"><div class="empty">Загрузка…</div></div></section></div>
+</section>
+<section id="analyticsPanel" class="box hidden"><div class="section-title"><div><h2>Аналитика и журнал действий</h2><p class="sub">Сводка по работе кабинета и журнал административных операций.</p></div><button id="analyticsRefresh" type="button" class="btn secondary">Обновить</button></div><div class="stats"><div class="stat"><b id="analyticsLeads">0</b><span>Заявок</span></div><div class="stat"><b id="analyticsClients">0</b><span>Клиентов</span></div><div class="stat"><b id="analyticsActive">0</b><span>Активных дел</span></div><div class="stat"><b id="analyticsUnread">0</b><span>Непрочитанных</span></div></div><div id="analyticsEvents"><div class="empty">Загрузка…</div></div></section>
 </section></main>
-<script src="/ui-effects.js" defer></script><script src="/admin.js?v=admin-2-0-20261229"></script>
+<script src="/ui-effects.js" defer></script><script src="/admin.js?v=admin-6-0"></script><script src="/admin-modules.js?v=admin-6-0"></script>
 </body></html>
