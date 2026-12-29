@@ -65,7 +65,9 @@ with conn() as c:
     CREATE INDEX IF NOT EXISTS idx_status_history_lead ON status_history(lead_id,id);
     CREATE INDEX IF NOT EXISTS idx_attachments_message ON attachments(message_id);
     CREATE INDEX IF NOT EXISTS idx_sessions_expires ON sessions(expires);
-    CREATE INDEX IF NOT EXISTS idx_rate_limits_updated ON rate_limits(updated);''')
+    CREATE INDEX IF NOT EXISTS idx_rate_limits_updated ON rate_limits(updated);
+    CREATE TABLE IF NOT EXISTS site_state(id INTEGER PRIMARY KEY CHECK(id=1),mode TEXT NOT NULL DEFAULT 'open',reason TEXT NOT NULL DEFAULT '',updated INTEGER NOT NULL);
+    INSERT OR IGNORE INTO site_state(id,mode,reason,updated) VALUES(1,'open','',0);''')
     # Account moderation fields; safe for existing SQLite databases.
     user_columns={row['name'] for row in c.execute('PRAGMA table_info(users)').fetchall()}
     if 'banned' not in user_columns:c.execute('ALTER TABLE users ADD COLUMN banned INTEGER NOT NULL DEFAULT 0')
@@ -177,6 +179,19 @@ def make_access_code():
     raw=''.join(secrets.choice(alphabet) for _ in range(24))
     return '-'.join(raw[i:i+4] for i in range(0,len(raw),4))
 def clean(s,n): return str(s or '').strip()[:n]
+
+def current_site_state():
+    with conn() as c:
+        row=c.execute('SELECT mode,reason,updated FROM site_state WHERE id=1').fetchone()
+    return dict(row) if row else {'mode':'open','reason':'','updated':0}
+
+def maintenance_page(state):
+    mode=state.get('mode','closed')
+    reason=clean(state.get('reason'),500) or ('Проводятся технические работы.' if mode=='maintenance' else 'Доступ временно ограничен администрацией.')
+    reason=reason.replace('&','&amp;').replace('<','&lt;').replace('>','&gt;').replace('"','&quot;').replace("'",'&#39;')
+    title='Технические работы' if mode=='maintenance' else 'Сайт временно недоступен'
+    return ('''<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow"><title>'''+title+''' · Адвокатский кабинет</title><style>
+    *{box-sizing:border-box}body{margin:0;min-height:100vh;display:grid;place-items:center;padding:24px;background:#101316;color:#eef2f6;font:16px/1.6 Inter,system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}.notice{width:min(560px,100%);padding:38px 30px;border:1px solid #b9c2cc35;border-radius:8px;background:linear-gradient(145deg,#ffffff0d,#ffffff04);box-shadow:0 24px 70px #0005;text-align:center}.symbol{width:58px;height:58px;margin:0 auto 20px;display:grid;place-items:center;border:1px solid #b9c2cc55;border-radius:50%;font-size:27px;color:#cbd2d9}.eyebrow{margin:0 0 9px;color:#9aa4ae;font-size:11px;letter-spacing:.18em;text-transform:uppercase}h1{margin:0 0 13px;font-size:clamp(23px,5vw,31px);font-weight:450;line-height:1.2}p{margin:0;color:#b9c2cc;overflow-wrap:anywhere}.foot{margin-top:24px;color:#7f8993;font-size:12px}</style></head><body><main class="notice"><div class="symbol" aria-hidden="true">'''+('⚙' if mode=='maintenance' else '🔒')+'''</div><p class="eyebrow">Адвокатский кабинет Летуновского Станислава Эдуардовича</p><h1>'''+title+'''</h1><p>'''+reason+'''</p><p class="foot">Доступ к сайту временно ограничен. Пожалуйста, зайдите позже.</p></main></body></html>''').encode('utf-8')
 def parse_positive_id(value):
     if isinstance(value,bool):
         return None
@@ -329,6 +344,14 @@ class H(BaseHTTPRequestHandler):
         if path.startswith('/api/'):
             cap,period=(120,60) if path=='/api/attachment' else (60,60)
             if not rate_ok('get:'+self.client_ip()+':'+path,limit=cap,period=period):return self.reply(429,{'error':'Слишком много запросов. Попробуйте позже.'})
+        state=current_site_state()
+        admin_session=self.session()
+        is_admin=bool(admin_session and admin_session.get('admin'))
+        admin_public_paths={'/admin','/admin.html','/admin.js','/ui-effects.js','/api/me'}
+        if state['mode']!='open' and not is_admin and path not in admin_public_paths:
+            if path.startswith('/api/'):
+                return self.reply(503,{'error':'Сайт временно недоступен. Причина: '+(state.get('reason') or 'доступ ограничен администрацией.')})
+            return self.reply(503,maintenance_page(state),'text/html; charset=utf-8')
         files={'/':'index.html','/account':'account.html','/admin':'admin.html','/account.html':'account.html','/admin.html':'admin.html','/client.js':'client.js','/admin.js':'admin.js','/ui-effects.js':'ui-effects.js'}
         if path in files:
             f=ROOT/files[path]
@@ -413,6 +436,10 @@ class H(BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(data)
             return
+        if path=='/api/admin/site-state':
+            s=self.require(True)
+            if not s:return
+            return self.reply(200,current_site_state())
         if path=='/api/admin/audit':
             s=self.require(True)
             if not s:return
@@ -487,6 +514,11 @@ class H(BaseHTTPRequestHandler):
         return self.reply(404,{'error':'Не найдено'})
     def do_POST(self):
         path=urlparse(self.path).path
+        state=current_site_state()
+        admin_session=self.session()
+        is_admin=bool(admin_session and admin_session.get('admin'))
+        if state['mode']!='open' and not is_admin and path!='/api/admin/login':
+            return self.reply(503,{'error':'Сайт временно недоступен. Причина: '+(state.get('reason') or 'доступ ограничен администрацией.')})
         ip=self.client_ip()
         # Apply limits before reading/parsing request bodies to reduce cheap resource-exhaustion attacks.
         if path.startswith('/api/') and not rate_ok('post:'+ip+':'+path,limit=180,period=60):return self.reply(429,{'error':'Слишком много запросов. Попробуйте позже.'})
@@ -497,6 +529,21 @@ class H(BaseHTTPRequestHandler):
             if not rate_ok('api:'+ip+':'+path,limit=cap,period=period):return self.reply(429,{'error':'Слишком много запросов. Попробуйте позже.'})
         try:d=self.body()
         except Exception:return self.reply(400,{'error':'Некорректный запрос'})
+        if path=='/api/admin/site-state':
+            s=self.require(True)
+            if not s:return
+            if not self.check_csrf(s,d):return
+            mode=clean(d.get('mode'),20)
+            reason=clean(d.get('reason'),500)
+            if mode not in ('open','maintenance','closed'):
+                return self.reply(400,{'error':'Выберите допустимое состояние сайта.'})
+            if mode!='open' and not reason:
+                return self.reply(400,{'error':'Укажите причину, которую увидят клиенты.'})
+            now=int(time.time())
+            with conn() as c:
+                c.execute('UPDATE site_state SET mode=?,reason=?,updated=? WHERE id=1',(mode,reason if mode!='open' else '',now))
+            record_admin_event('Состояние сайта: '+mode,True)
+            return self.reply(200,{'ok':True,**current_site_state()})
         if path=='/api/access-recovery':
             email=clean(d.get('email'),190).lower()
             contact=clean(d.get('contact'),120)
