@@ -32,6 +32,19 @@ form{display:grid;gap:20px;align-content:start}label{font-size:13px;letter-spaci
 .brand{line-height:1.5}.brand small{display:block;font-size:10px;font-weight:300;letter-spacing:.14em;color:var(--silver)}nav{gap:clamp(14px,1.8vw,28px);white-space:nowrap}
 @media(max-width:1200px){#menu{display:block}nav{position:fixed;left:0;right:0;top:72px;height:calc(100svh - 72px);flex-direction:column;justify-content:center;align-items:center;background:#0a0b0df7;font-size:28px;font-weight:200;clip-path:inset(0 0 100% 0);visibility:hidden;transition:clip-path .6s,visibility .6s}nav.open{clip-path:inset(0);visibility:visible}}
 @media(max-width:420px){.brand{letter-spacing:.1em}.brand small{font-size:8.5px;letter-spacing:.04em}}
+
+/* Уведомление о регистрации: визуально согласовано с текущей темой сайта */
+#registerGate{position:fixed;inset:0;z-index:50;display:grid;place-items:center;padding:20px;background:#050709c9;backdrop-filter:blur(14px);opacity:0;visibility:hidden;transition:opacity .35s,visibility .35s}
+#registerGate.open{opacity:1;visibility:visible}
+#registerGate .gate-card{position:relative;width:min(520px,100%);padding:clamp(26px,5vw,46px);border:1px solid #b8d8ea55;border-radius:6px;background:radial-gradient(340px circle at 90% 0,#b8d8ea20,transparent 65%),linear-gradient(145deg,#1b222a,#0a0b0d);box-shadow:0 30px 100px #000b,inset 0 1px #ffffff25;transform:translateY(16px);transition:transform .4s}
+#registerGate.open .gate-card{transform:none}
+#registerGate h2{font-size:clamp(28px,5vw,42px);margin:0 34px 18px 0}
+#registerGate p{margin:0 0 24px;color:var(--silver)}
+#registerGate .gate-actions{display:grid;gap:12px}
+#registerGate .gate-close{position:absolute;right:16px;top:14px;border:1px solid var(--line);border-radius:50%;width:36px;height:36px;background:#ffffff08;color:var(--white);font-size:20px;cursor:pointer}
+#registerGate .gate-secondary{display:block;text-align:center;padding:12px;border:1px solid var(--line);color:var(--silver);font-size:13px;letter-spacing:.04em}
+#registerGate .gate-secondary:hover{border-color:var(--ice);color:var(--white)}
+@media(prefers-reduced-motion:reduce){#registerGate,#registerGate .gate-card{transition:none}}
 </style><style>
 .scales{display:block}section.weigh{overflow:hidden;isolation:isolate}
 .weigh::before,.hero::after{content:"";position:absolute;inset:-64px;z-index:-1;pointer-events:none;background:linear-gradient(#b8d8ea0a 1px,transparent 1px) 0 0/64px 64px,linear-gradient(90deg,#b8d8ea0a 1px,transparent 1px) 0 0/64px 64px;-webkit-mask:radial-gradient(#000,transparent 70%);mask:radial-gradient(#000,transparent 70%);animation:grid 14s linear infinite}.hero::after{z-index:0}@keyframes grid{to{transform:translate(64px,64px)}}
@@ -189,4 +202,33 @@ R.domElement.addEventListener("webglcontextlost",()=>box.classList.remove("on"))
 <script>(()=>{if(!matchMedia("(pointer:fine) and (prefers-reduced-motion:no-preference)").matches)return;const d=document.getElementById("dot");let x=0,y=0,cx=0,cy=0,id=0,last=0;
 const step=t=>{const k=1-Math.pow(.8,Math.min(50,t-last)/16.7);last=t;cx+=(x-cx)*k;cy+=(y-cy)*k;d.style.transform=`translate(${cx}px,${cy}px)`;id=Math.abs(x-cx)+Math.abs(y-cy)>.2?requestAnimationFrame(step):0};
 addEventListener("pointermove",e=>{x=e.clientX;y=e.clientY;d.style.opacity=1;d.classList.toggle("big",!!e.target.closest("a,button,summary,input,textarea"));if(!id){last=performance.now();id=requestAnimationFrame(step)}});
-document.documentElement.addEventListener("pointerleave",()=>d.style.opacity=0)})()</script><script src="/ui-effects.js" defer></script></body></html>
+document.documentElement.addEventListener("pointerleave",()=>d.style.opacity=0)})()</script><script src="/ui-effects.js" defer></script>
+<script>
+(()=> {
+ const key='cabinet_registration_notice_seen';
+ const show=()=> {
+   if(sessionStorage.getItem(key)) return;
+   sessionStorage.setItem(key,'1');
+   const overlay=document.createElement('div');
+   overlay.id='registerGate';
+   overlay.setAttribute('role','dialog');
+   overlay.setAttribute('aria-modal','true');
+   overlay.setAttribute('aria-labelledby','registerGateTitle');
+   overlay.innerHTML='<div class="gate-card"><button class="gate-close" type="button" aria-label="Закрыть">×</button><p class="gate-kicker" style="font-size:11px;letter-spacing:.2em;color:var(--ice);margin-bottom:14px">ЛИЧНЫЙ КАБИНЕТ</p><h2 id="registerGateTitle">Хотите отправить заявку?</h2><p>Чтобы отправить обращение адвокату, зарегистрируйтесь или войдите в личный кабинет. Там вы сможете следить за заявками и получать ответы.</p><div class="gate-actions"><a class="btn" href="/account">Зарегистрироваться</a><a class="gate-secondary" href="/account">У меня уже есть аккаунт</a><button class="gate-secondary gate-dismiss" type="button">Продолжить просмотр сайта</button></div></div>';
+   document.body.append(overlay);
+   requestAnimationFrame(()=>overlay.classList.add('open'));
+   const close=()=>{overlay.classList.remove('open');setTimeout(()=>overlay.remove(),380)};
+   overlay.querySelector('.gate-close').addEventListener('click',close);
+   overlay.querySelector('.gate-dismiss').addEventListener('click',close);
+   overlay.addEventListener('click',e=>{if(e.target===overlay)close()});
+   document.addEventListener('keydown',function esc(e){if(e.key==='Escape'){close();document.removeEventListener('keydown',esc)}},{once:true});
+ };
+ fetch('/api/me',{credentials:'same-origin'}).then(r=>r.ok?r.json():null).then(me=>{if(!me?.authenticated)show()}).catch(()=>show());
+ const form=document.querySelector('#f');
+ if(form)form.addEventListener('submit',async e=>{
+   try{const r=await fetch('/api/me',{credentials:'same-origin'});const me=await r.json();if(!me.authenticated){e.preventDefault();e.stopImmediatePropagation();location.href='/account'}}
+   catch{e.preventDefault();e.stopImmediatePropagation();location.href='/account'}
+ },true);
+})();
+</script>
+</body></html>
