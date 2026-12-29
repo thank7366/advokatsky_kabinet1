@@ -455,6 +455,13 @@ class H(BaseHTTPRequestHandler):
             backups=sorted(BACKUPS.glob('cabinet-*.zip'),key=lambda p:p.stat().st_mtime,reverse=True)
             latest=backups[0] if backups else None
             return self.reply(200,{'events':[dict(x) for x in events],'backup':{'available':bool(latest),'created':int(latest.stat().st_mtime) if latest else None,'count':len(backups)}})
+        if path=='/api/client/consultations':
+            s=self.require()
+            if not s:return
+            if s['admin']:return self.reply(403,{'error':'Клиентский маршрут недоступен.'})
+            with conn() as c:
+                rows=c.execute('''SELECT id,starts_at,duration,status,message,lead_id FROM consultation_slots WHERE user_id=? ORDER BY starts_at DESC LIMIT 100''',(s['user_id'],)).fetchall()
+            return self.reply(200,{'slots':[dict(x) for x in rows]})
         if path=='/api/consultation-slots':
             now=int(time.time())
             with conn() as c:
@@ -469,24 +476,23 @@ class H(BaseHTTPRequestHandler):
         if path=='/api/consultation-booking':
             s=self.require()
             if not s:return
-            if s['admin'] or not self.check_csrf(s,d):return self.reply(403,{'error':'Запись доступна только из клиентского кабинета.'})
+            if s['admin']:return self.reply(403,{'error':'Запись доступна только из клиентского кабинета.'})
+            if not self.check_csrf(s,d):return
             slot_id=parse_positive_id(d.get('slot_id'))
             message=clean(d.get('message'),500)
             if slot_id is None:return self.reply(400,{'error':'Выберите время консультации.'})
             now=int(time.time())
             with conn() as c:
-                slot=c.execute("SELECT id,starts_at,duration FROM consultation_slots WHERE id=? AND status='available' AND starts_at>?",(slot_id,now)).fetchone()
-                if not slot:return self.reply(409,{'error':'Это время уже занято или недоступно. Обновите список.'})
-                user=c.execute('SELECT name,email,contact FROM users WHERE id=?',(s['user_id'],)).fetchone()
-                if not user:return self.reply(404,{'error':'Аккаунт клиента не найден.'})
+                cur=c.execute("UPDATE consultation_slots SET status='requested',user_id=?,message=?,updated=? WHERE id=? AND status='available' AND starts_at>?",(s['user_id'],message,now,slot_id,now))
+                if not cur.rowcount:return self.reply(409,{'error':'Это время уже занято или недоступно. Обновите список.'})
+                slot=c.execute('SELECT starts_at,duration FROM consultation_slots WHERE id=?',(slot_id,)).fetchone()
                 topic='Запись на консультацию'
                 details='Запрос на консультацию: '+time.strftime('%d.%m.%Y %H:%M',time.localtime(slot['starts_at']))+' ('+str(slot['duration'])+' мин.)'
                 if message:details+='\\nКомментарий: '+message
                 c.execute('INSERT INTO leads(user_id,topic,message,created) VALUES(?,?,?,?)',(s['user_id'],topic,details,now))
                 lead_id=c.execute('SELECT last_insert_rowid()').fetchone()[0]
                 c.execute("INSERT INTO status_history(lead_id,old_status,new_status,changed_by,created) VALUES(?,NULL,'Новая','system',?)",(lead_id,now))
-                cur=c.execute("UPDATE consultation_slots SET status='requested',user_id=?,lead_id=?,message=?,updated=? WHERE id=? AND status='available'",(s['user_id'],lead_id,message,now,slot_id))
-                if not cur.rowcount:return self.reply(409,{'error':'Это время только что заняли. Выберите другое.'})
+                c.execute('UPDATE consultation_slots SET lead_id=? WHERE id=?',(lead_id,slot_id))
                 c.execute('INSERT INTO client_events(user_id,action,reason,created) VALUES(?,?,?,?)',(s['user_id'],'Запрошена консультация','Заявка #'+str(lead_id),now))
             return self.reply(200,{'ok':True,'lead_id':lead_id})
         if path=='/api/admin/consultations':
