@@ -446,7 +446,7 @@ class H(BaseHTTPRequestHandler):
             user_id=parse_positive_id(d.get('user_id'))
             name=clean(d.get('name'),100);contact=clean(d.get('contact'),120);email=clean(d.get('email'),190).lower()
             if user_id is None:return self.reply(400,{'error':'Некорректный клиент'})
-            if len(name)<2 or len(contact)<3 or not re.fullmatch(r'[^\\s@]+@[^\\s@]+\\.[^\\s@]+',email):return self.reply(400,{'error':'Проверьте имя, контакт и email.'})
+            if len(name)<2 or len(contact)<3 or not re.fullmatch(r'[^\s@]+@[^\s@]+\.[^\s@]+',email):return self.reply(400,{'error':'Проверьте имя, контакт и email.'})
             try:
                 with conn() as c:
                     cur=c.execute('UPDATE users SET name=?,contact=?,email=? WHERE id=?',(name,contact,email,user_id))
