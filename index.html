@@ -225,10 +225,17 @@ document.documentElement.addEventListener("pointerleave",()=>d.style.opacity=0)}
  };
  fetch('/api/me',{credentials:'same-origin'}).then(r=>r.ok?r.json():null).then(me=>{if(!me?.authenticated)show()}).catch(()=>show());
  const form=document.querySelector('#f');
- if(form)form.addEventListener('submit',async e=>{
-   try{const r=await fetch('/api/me',{credentials:'same-origin'});const me=await r.json();if(!me.authenticated){e.preventDefault();e.stopImmediatePropagation();location.href='/account'}}
-   catch{e.preventDefault();e.stopImmediatePropagation();location.href='/account'}
- },true);
+ if(form){
+   let allowSubmit=false;
+   form.addEventListener('submit',e=>{
+     if(allowSubmit)return;
+     e.preventDefault();e.stopImmediatePropagation();
+     fetch('/api/me',{credentials:'same-origin'}).then(r=>r.json()).then(me=>{
+       if(me.authenticated){allowSubmit=true;form.requestSubmit()}
+       else location.href='/account';
+     }).catch(()=>{location.href='/account'});
+   },true);
+ }
 })();
 </script>
 </body></html>
