@@ -427,6 +427,23 @@ class H(BaseHTTPRequestHandler):
             with conn() as c:u=c.execute('SELECT * FROM users WHERE email=?',(email,)).fetchone()
             if not u or not hmac.compare_digest(pw_hash(password,u['salt']),u['pw']):return self.reply(401,{'error':'Неверный email или ключ доступа.'})
             s,cookie=self.create_session(u['id'],remember=bool(d.get('remember')));return self.reply(200,{'ok':True,'csrf':s['csrf']},cookie=cookie)
+        if path=='/api/admin/client-access-key':
+            s=self.require(True)
+            if not s:return
+            if not self.check_csrf(s,d):return
+            try:user_id=int(d.get('user_id',0))
+            except (TypeError,ValueError):return self.reply(400,{'error':'Некорректный клиент'})
+            if user_id<=0:return self.reply(400,{'error':'Некорректный клиент'})
+            access_code=make_access_code();salt=secrets.token_bytes(16);digest=pw_hash(access_code,salt)
+            with conn() as c:
+                cur=c.execute('UPDATE users SET salt=?,pw=? WHERE id=?',(salt,digest,user_id))
+                if not cur.rowcount:return self.reply(404,{'error':'Клиент не найден'})
+                c.execute('DELETE FROM sessions WHERE user_id=?',(user_id,))
+            with LOCK:
+                for token,session in list(SESSIONS.items()):
+                    if session.get('user_id')==user_id and not session.get('admin'):SESSIONS.pop(token,None)
+            record_admin_event('Выпуск нового ключа клиенту #'+str(user_id),True)
+            return self.reply(200,{'ok':True,'access_code':access_code})
         if path=='/api/access-key':
             s=self.require()
             if not s:return
