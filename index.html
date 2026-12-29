@@ -213,7 +213,7 @@ R.domElement.addEventListener("webglcontextlost",()=>box.classList.remove("on"))
 <script>(()=>{if(!matchMedia("(pointer:fine) and (prefers-reduced-motion:no-preference)").matches)return;const d=document.getElementById("dot");let x=0,y=0,cx=0,cy=0,id=0,last=0;
 const step=t=>{const k=1-Math.pow(.8,Math.min(50,t-last)/16.7);last=t;cx+=(x-cx)*k;cy+=(y-cy)*k;d.style.transform=`translate(${cx}px,${cy}px)`;id=Math.abs(x-cx)+Math.abs(y-cy)>.2?requestAnimationFrame(step):0};
 addEventListener("pointermove",e=>{x=e.clientX;y=e.clientY;d.style.opacity=1;d.classList.toggle("big",!!e.target.closest("a,button,summary,input,textarea"));if(!id){last=performance.now();id=requestAnimationFrame(step)}});
-document.documentElement.addEventListener("pointerleave",()=>d.style.opacity=0)})()</script><script src="/ui-effects.js?v=20261229-premium-motion" defer></script>
+document.documentElement.addEventListener("pointerleave",()=>d.style.opacity=0)})()</script><script src="/ui-effects.js?v=20261229-no-float-buttons" defer></script>
 <script>
 (()=> {
  const key='cabinet_registration_notice_seen';
