@@ -44,7 +44,11 @@ h1,h2,h3,p{margin-top:0}h1{font:200 27px/1.2 Inter,system-ui,sans-serif;letter-s
 <div class="stat"><b id="statDone">0</b><span>Завершено</span></div>
 </div>
 </div>
-<div class="grid">
+<nav class="toolbar" aria-label="Разделы панели" style="margin:0 0 16px">
+<button id="tabLeads" type="button" class="btn">Заявки и переписка</button>
+<button id="tabClients" type="button" class="btn secondary">Клиенты и аккаунты</button>
+</nav>
+<div class="grid" id="leadsPanel">
 <section class="box">
 <div class="list-head"><h2>Обращения</h2><span id="shownCount" class="sub">0</span></div>
 <div class="filters"><input id="search" class="filter-input" type="search" placeholder="Поиск: имя, email, тема, №"><select id="statusFilter" class="filter-select"><option value="">Все статусы</option><option>Новая</option><option>В работе</option><option>Ожидает клиента</option><option>Завершена</option></select></div>
@@ -56,6 +60,40 @@ h1,h2,h3,p{margin-top:0}h1{font:200 27px/1.2 Inter,system-ui,sans-serif;letter-s
 <div id="chat"></div>
 <form id="reply" class="hidden reply-box"><label class="field"><span>Ответ клиенту</span><textarea name="body" maxlength="4000" required placeholder="Напишите ответ клиенту…"></textarea></label><label class="field"><span>Статус заявки</span><select name="status"><option>В работе</option><option>Ожидает клиента</option><option>Завершена</option></select></label><button class="btn">Отправить ответ</button><p id="notice" class="sub"></p></form>
 </section>
-</div></section></main>
-<script src="/ui-effects.js" defer></script><script src="/admin.js?v=reauth-every-visit-20261229"></script>
+</div>
+<section id="clientsPanel" class="box hidden">
+<div class="section-title"><div><h2>Клиенты и аккаунты</h2><p class="sub">Управление контактами, доступом и историей обращений.</p></div><button id="refreshClients" type="button" class="btn secondary">↻ Обновить список</button></div>
+<div class="stats">
+<div class="stat"><b id="clientTotal">0</b><span>Всего аккаунтов</span></div>
+<div class="stat"><b id="clientWithLeads">0</b><span>С обращениями</span></div>
+<div class="stat"><b id="clientUnread">0</b><span>Непрочитанные</span></div>
+<div class="stat"><b id="clientNew">0</b><span>Регистрации за 7 дней</span></div>
+</div>
+<div class="filters"><input id="clientSearch" class="filter-input" type="search" placeholder="Поиск клиента: имя, email, телефон, ID"><select id="clientSort" class="filter-select"><option value="new">Сначала новые</option><option value="active">Недавно обращались</option><option value="unread">Есть непрочитанные</option><option value="many">Больше заявок</option></select></div>
+<div class="grid" style="grid-template-columns:minmax(0,1fr) minmax(0,1.15fr)">
+<div><div id="clientList"></div></div>
+<div>
+<div id="clientEmpty" class="empty">Выберите клиента из списка.</div>
+<div id="clientDetails" class="hidden">
+<h2 id="clientTitle">Карточка клиента</h2>
+<div id="clientMeta" class="detail-grid"></div>
+<form id="clientEdit" class="box" style="margin-top:12px">
+<h3>Редактирование данных</h3>
+<label class="field"><span>Имя клиента</span><input name="name" maxlength="100" required></label>
+<label class="field"><span>Email</span><input name="email" type="email" maxlength="190" required></label>
+<label class="field"><span>Контакт</span><input name="contact" maxlength="120" required></label>
+<div class="toolbar"><button class="btn" type="submit">Сохранить данные</button><button id="cancelClientEdit" type="button" class="btn secondary">Отменить</button></div>
+<p id="clientNotice" class="sub" aria-live="polite"></p>
+</form>
+<div class="box">
+<h3>Действия с аккаунтом</h3>
+<div class="toolbar"><a id="clientPreview" class="btn secondary" href="#" target="_blank" rel="noopener">Открыть кабинет клиента</a><button id="resetClientKey" type="button" class="btn secondary">Выпустить новый ключ доступа</button><button id="copyClient" type="button" class="btn secondary">Копировать контакты</button></div>
+<div id="newClientKey" class="detail hidden" style="margin-top:12px"><span>НОВЫЙ КЛЮЧ ДОСТУПА · ПОКАЖЕТСЯ ТОЛЬКО ЗДЕСЬ</span><b id="newClientKeyValue"></b><button id="copyClientKey" type="button" class="btn secondary" style="margin-top:10px">Скопировать ключ</button></div>
+<p class="sub">При выпуске нового ключа старые клиентские сессии будут завершены. Передайте новый ключ клиенту по проверенному каналу.</p>
+</div>
+<div class="box"><h3>Обращения клиента</h3><div id="clientLeads"></div></div>
+</div></div>
+</section>
+</section></main>
+<script src="/ui-effects.js" defer></script><script src="/admin.js?v=client-admin-suite-20261229"></script>
 </body></html>
