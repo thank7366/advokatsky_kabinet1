@@ -90,7 +90,7 @@ $('settingsClose').onclick=()=>$('settingsPanel').classList.add('hidden');
 addEventListener('online',()=>updateSettings(!!lastLoadedAt));addEventListener('offline',()=>updateSettings(false,'Нет соединения'));
 
 
-function csvCell(value){const raw=String(value??'');const safe=/^[\\s]*[=+\\-@]/.test(raw)?"'"+raw:raw;return '"'+safe.replace(/"/g,'""')+'"'}
+function csvCell(value){const raw=String(value??'');const first=raw.trimStart()[0]||'';const safe='=+-@'.includes(first)?"'"+raw:raw;return '"'+safe.replace(/"/g,'""')+'"'}
 function exportCsv(){
  const q=$('search').value.trim().toLocaleLowerCase('ru'),st=$('statusFilter').value;
  const rows=leads.filter(l=>{
