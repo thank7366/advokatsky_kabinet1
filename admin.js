@@ -289,7 +289,7 @@ function askClientStatusAction(banning,client){
   document.getElementById('clientStatusMotion')?.remove();
   if(!document.getElementById('clientStatusMotionStyles')){
    const style=document.createElement('style');style.id='clientStatusMotionStyles';
-   style.textContent=\`
+   style.textContent=`
    #clientStatusMotion{position:fixed;inset:0;z-index:9999;display:grid;place-items:center;padding:18px;background:rgba(3,7,12,.8);backdrop-filter:blur(9px);opacity:0;transition:opacity .22s ease}
    #clientStatusMotion.show{opacity:1}
    #clientStatusMotion .csm-card{width:min(480px,100%);background:#111820;color:#eef3f8;border:1px solid #ffffff24;border-radius:20px;padding:22px;box-shadow:0 24px 90px #000b;transform:translateY(16px) scale(.97);transition:transform .28s cubic-bezier(.2,.8,.2,1)}
@@ -315,7 +315,7 @@ function askClientStatusAction(banning,client){
    #clientStatusMotion .csm-confirm:disabled{opacity:.45;cursor:not-allowed}
    @keyframes csmGuard{from{transform:translateX(-12px);opacity:.3}to{transform:none;opacity:1}}
    @media(prefers-reduced-motion:reduce){#clientStatusMotion,#clientStatusMotion .csm-card,#clientStatusMotion .csm-person,#clientStatusMotion .csm-bars i{transition:none!important;animation:none!important}}
-   \`;
+   `;
    document.head.append(style);
   }
   const overlay=document.createElement('div');overlay.id='clientStatusMotion';overlay.className=banning?'locking':'unlocking';
