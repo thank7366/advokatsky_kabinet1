@@ -63,6 +63,12 @@ with conn() as c:
     CREATE INDEX IF NOT EXISTS idx_attachments_message ON attachments(message_id);
     CREATE INDEX IF NOT EXISTS idx_sessions_expires ON sessions(expires);
     CREATE INDEX IF NOT EXISTS idx_rate_limits_updated ON rate_limits(updated);''')
+    # Account moderation fields; safe for existing SQLite databases.
+    user_columns={row['name'] for row in c.execute('PRAGMA table_info(users)').fetchall()}
+    if 'banned' not in user_columns:c.execute('ALTER TABLE users ADD COLUMN banned INTEGER NOT NULL DEFAULT 0')
+    if 'ban_reason' not in user_columns:c.execute('ALTER TABLE users ADD COLUMN ban_reason TEXT NOT NULL DEFAULT ""')
+    if 'banned_at' not in user_columns:c.execute('ALTER TABLE users ADD COLUMN banned_at INTEGER')
+
 
 TELEGRAM_NOTIFY_IDS=('94518771','6386116289')
 def send_new_lead_telegram(name,email,contact,topic,message,lead_id):
@@ -277,6 +283,16 @@ class H(BaseHTTPRequestHandler):
     def require(self,admin=False):
         s=self.session()
         if not s or (admin and not s['admin']): self.reply(401,{'error':'Требуется вход'}); return None
+        if not s['admin']:
+            with conn() as c:user=c.execute('SELECT banned,ban_reason FROM users WHERE id=?',(s['user_id'],)).fetchone()
+            if not user or user['banned']:
+                token=''
+                for part in self.headers.get('Cookie','').split(';'):
+                    if part.strip().startswith('cabinet_session='):token=part.strip().split('=',1)[1]
+                with LOCK:SESSIONS.pop(token,None)
+                with conn() as c:c.execute('DELETE FROM sessions WHERE token=?',(token,))
+                self.reply(403,{'error':'Доступ к кабинету приостановлен. Причина: '+(user['ban_reason'] or 'не указана') if user else 'Аккаунт недоступен.'})
+                return None
         return s
     def create_session(self,user_id=None,admin=False,remember=False):
         token=secrets.token_urlsafe(36); csrf=secrets.token_urlsafe(24); lifetime=8*3600 if admin else 86400*(30 if remember else 7); expires=int(time.time()+lifetime); data={'user_id':user_id,'admin':admin,'csrf':csrf,'expires':expires}
@@ -401,7 +417,7 @@ class H(BaseHTTPRequestHandler):
             s=self.require(True)
             if not s:return
             with conn() as c:
-                rows=c.execute('''SELECT u.id,u.name,u.email,u.contact,u.created,
+                rows=c.execute('''SELECT u.id,u.name,u.email,u.contact,u.created,u.banned,u.ban_reason,u.banned_at,
                     COUNT(DISTINCT l.id) AS lead_count,
                     COALESCE(SUM(CASE WHEN m.sender='client' AND m.seen=0 THEN 1 ELSE 0 END),0) AS unread_count,
                     MAX(l.created) AS last_lead
@@ -438,6 +454,7 @@ class H(BaseHTTPRequestHandler):
             if not rate_ok('login-email:'+hashlib.sha256(email.encode()).hexdigest(),limit=8,period=900):return self.reply(429,{'error':'Слишком много попыток для этого email. Попробуйте позже.'})
             with conn() as c:u=c.execute('SELECT * FROM users WHERE email=?',(email,)).fetchone()
             if not u or not hmac.compare_digest(pw_hash(password,u['salt']),u['pw']):return self.reply(401,{'error':'Неверный email или ключ доступа.'})
+            if u['banned']:return self.reply(403,{'error':'Доступ к кабинету приостановлен. Причина: '+(u['ban_reason'] or 'не указана')})
             s,cookie=self.create_session(u['id'],remember=bool(d.get('remember')));return self.reply(200,{'ok':True,'csrf':s['csrf']},cookie=cookie)
         if path=='/api/admin/client-create':
             s=self.require(True)
@@ -468,6 +485,26 @@ class H(BaseHTTPRequestHandler):
             except sqlite3.IntegrityError:return self.reply(409,{'error':'Этот email уже используется другим аккаунтом.'})
             record_admin_event('Изменены данные клиента #'+str(user_id),True)
             return self.reply(200,{'ok':True})
+        if path=='/api/admin/client-status':
+            s=self.require(True)
+            if not s:return
+            if not self.check_csrf(s,d):return
+            user_id=parse_positive_id(d.get('user_id'))
+            banned=d.get('banned')
+            reason=clean(d.get('reason'),300)
+            if user_id is None or not isinstance(banned,bool):return self.reply(400,{'error':'Некорректные параметры клиента.'})
+            if banned and not reason:reason='Ограничение доступа администратором'
+            now=int(time.time()) if banned else None
+            with conn() as c:
+                cur=c.execute('UPDATE users SET banned=?,ban_reason=?,banned_at=? WHERE id=?',(int(banned),reason if banned else '',now,user_id))
+                if not cur.rowcount:return self.reply(404,{'error':'Клиент не найден.'})
+                if banned:c.execute('DELETE FROM sessions WHERE user_id=?',(user_id,))
+            if banned:
+                with LOCK:
+                    for token,session in list(SESSIONS.items()):
+                        if session.get('user_id')==user_id and not session.get('admin'):SESSIONS.pop(token,None)
+            record_admin_event(('Заблокирован' if banned else 'Разблокирован')+' клиент #'+str(user_id)+((': '+reason) if banned else ''),True)
+            return self.reply(200,{'ok':True,'banned':banned,'reason':reason if banned else ''})
         if path=='/api/admin/client-access-key':
             s=self.require(True)
             if not s:return
