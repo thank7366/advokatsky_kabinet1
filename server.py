@@ -509,8 +509,17 @@ class H(BaseHTTPRequestHandler):
                 user=c.execute('SELECT id,name,banned,archived FROM users WHERE email=? AND contact=?',(email,contact)).fetchone()
                 if not user:return self.reply(200,{'ok':True,'ticket':secrets.token_urlsafe(36),'message':'Если данные совпадают с аккаунтом, заявка будет доступна администратору.'})
                 ticket=secrets.token_urlsafe(36)
-                c.execute('INSERT INTO access_recovery_requests(user_id,email,contact,ticket_hash,message,created) VALUES(?,?,?,?,?,?)',(user['id'],email,contact,hashlib.sha256(ticket.encode()).hexdigest(),message,int(time.time())))
+                now=int(time.time())
+                c.execute('INSERT INTO access_recovery_requests(user_id,email,contact,ticket_hash,message,created) VALUES(?,?,?,?,?,?)',(user['id'],email,contact,hashlib.sha256(ticket.encode()).hexdigest(),message,now))
                 request_id=c.execute('SELECT last_insert_rowid()').fetchone()[0]
+                # Also create a regular client lead so the request appears in the main admin inbox.
+                lead_message='Клиент запросил восстановление ключа доступа.'
+                if message:
+                    lead_message+='\\nКомментарий клиента: '+message
+                c.execute("INSERT INTO leads(user_id,topic,message,created) VALUES(?,?,?,?)",(user['id'],'Восстановление ключа доступа',lead_message,now))
+                lead_id=c.execute('SELECT last_insert_rowid()').fetchone()[0]
+                c.execute("INSERT INTO status_history(lead_id,old_status,new_status,changed_by,created) VALUES(?,NULL,'Новая','system',?)",(lead_id,now))
+                c.execute('INSERT INTO client_events(user_id,action,reason,created) VALUES(?,?,?,?)',(user['id'],'Запрошено восстановление ключа доступа','Заявка #'+str(lead_id),now))
             token=os.getenv('TELEGRAM_BOT_TOKEN','').strip()
             if token:
                 notice=f'🔐 Запрос нового ключа доступа\\nЗаявка: #{request_id}\\nКлиент: {user["name"]}\\nОткройте админ-панель для проверки.'
