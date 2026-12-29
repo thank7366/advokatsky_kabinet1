@@ -1,4 +1,5 @@
-import os, re, json, time, hmac, hashlib, secrets, sqlite3, threading, base64, uuid, logging, ipaddress, io, zipfile
+import os, re, json, time, hmac, hashlib, secrets, sqlite3, threading, base64, uuid, logging, ipaddress, io, zipfile, smtplib
+from email.message import EmailMessage
 from contextlib import contextmanager
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 from urllib.parse import urlparse
@@ -58,6 +59,41 @@ with conn() as c:
     CREATE INDEX IF NOT EXISTS idx_attachments_message ON attachments(message_id);
     CREATE INDEX IF NOT EXISTS idx_sessions_expires ON sessions(expires);
     CREATE INDEX IF NOT EXISTS idx_rate_limits_updated ON rate_limits(updated);''')
+
+ADMIN_NOTIFY_EMAIL='aletunovskij78@gmail.com'
+def send_new_lead_email(name,email,contact,topic,message,lead_id):
+    host=os.getenv('SMTP_HOST','').strip()
+    username=os.getenv('SMTP_USER','').strip()
+    password=os.getenv('SMTP_PASSWORD','')
+    sender=os.getenv('SMTP_FROM',username).strip()
+    if not host or not username or not password or not sender:
+        LOGGER.warning('Email notification is not configured; lead #%s remains saved.',lead_id)
+        return
+    msg=EmailMessage()
+    msg['Subject']=f'Новая заявка на сайте — №{lead_id}'
+    msg['From']=sender
+    msg['To']=ADMIN_NOTIFY_EMAIL
+    msg.set_content(
+        f'Поступила новая заявка на сайте адвокатского кабинета.\\n\\n'
+        f'Номер: {lead_id}\\nИмя: {name}\\nEmail клиента: {email}\\n'
+        f'Контакт: {contact}\\nТема: {topic}\\n\\nТекст заявки:\\n{message}\\n'
+    )
+    port=int(os.getenv('SMTP_PORT','465'))
+    try:
+        if port==465:
+            with smtplib.SMTP_SSL(host,port,timeout=15) as smtp:
+                smtp.login(username,password)
+                smtp.send_message(msg)
+        else:
+            with smtplib.SMTP(host,port,timeout=15) as smtp:
+                smtp.ehlo()
+                smtp.starttls()
+                smtp.ehlo()
+                smtp.login(username,password)
+                smtp.send_message(msg)
+        LOGGER.info('New lead email notification sent for lead #%s.',lead_id)
+    except Exception as exc:
+        LOGGER.error('Could not send new lead email notification for lead #%s (%s).',lead_id,type(exc).__name__)
 
 def pw_hash(password,salt): return hashlib.scrypt(password.encode(),salt=salt,n=2**14,r=8,p=1,dklen=32)
 def make_access_code():
@@ -345,6 +381,8 @@ class H(BaseHTTPRequestHandler):
             with conn() as c:
                 now=int(time.time());c.execute('INSERT INTO leads(user_id,topic,message,created) VALUES(?,?,?,?)',(s['user_id'],topic,message,now));lead_id=c.execute('SELECT last_insert_rowid()').fetchone()[0]
                 c.execute("INSERT INTO status_history(lead_id,old_status,new_status,changed_by,created) VALUES(?,NULL,'Новая','system',?)",(lead_id,now))
+                user=c.execute('SELECT name,email,contact FROM users WHERE id=?',(s['user_id'],)).fetchone()
+            threading.Thread(target=send_new_lead_email,args=(user['name'],user['email'],user['contact'],topic,message,lead_id),daemon=True).start()
             return self.reply(200,{'ok':True,'lead_id':lead_id})
         if path=='/api/messages':
             s=self.require();
