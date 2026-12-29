@@ -12,6 +12,8 @@ DATA.mkdir(parents=True,exist_ok=True)
 DB=DATA/'cabinet.sqlite3'
 UPLOADS=DATA/'uploads'
 UPLOADS.mkdir(parents=True,exist_ok=True)
+BACKUPS=DATA/'backups'
+BACKUPS.mkdir(parents=True,exist_ok=True)
 MAX_UPLOAD=50*1024*1024
 LEAD_STATUSES=('Новая','В работе','Ожидает клиента','Завершена')
 ALLOWED_MEDIA={'image/jpeg':'.jpg','image/png':'.png','image/gif':'.gif','image/webp':'.webp','image/heic':'.heic','video/mp4':'.mp4','video/webm':'.webm','video/quicktime':'.mov'}
@@ -53,6 +55,7 @@ with conn() as c:
     CREATE TABLE IF NOT EXISTS sessions(token TEXT PRIMARY KEY,user_id INTEGER,admin INTEGER NOT NULL DEFAULT 0,csrf TEXT NOT NULL,expires INTEGER NOT NULL);
     CREATE TABLE IF NOT EXISTS attachments(id TEXT PRIMARY KEY,message_id INTEGER NOT NULL REFERENCES messages(id) ON DELETE CASCADE,filename TEXT NOT NULL,mime TEXT NOT NULL,path TEXT NOT NULL,size INTEGER NOT NULL);
     CREATE TABLE IF NOT EXISTS rate_limits(key TEXT PRIMARY KEY,hits TEXT NOT NULL,updated INTEGER NOT NULL);
+    CREATE TABLE IF NOT EXISTS admin_events(id INTEGER PRIMARY KEY, event TEXT NOT NULL, success INTEGER NOT NULL, created INTEGER NOT NULL);
     CREATE INDEX IF NOT EXISTS idx_leads_user_created ON leads(user_id,created DESC);
     CREATE INDEX IF NOT EXISTS idx_messages_lead_id ON messages(lead_id,id);
     CREATE INDEX IF NOT EXISTS idx_messages_unread ON messages(sender,seen,lead_id);
@@ -68,8 +71,8 @@ def send_new_lead_telegram(name,email,contact,topic,message,lead_id):
         LOGGER.warning('Telegram notification is not configured; lead #%s remains saved.',lead_id)
         return
     text_msg=(f'🔔 Новая заявка на сайте адвокатского кабинета\\n\\n'
-              f'Номер: #{lead_id}\\nИмя: {name}\\nEmail: {email}\\n'
-              f'Контакт: {contact}\\nТема: {topic}\\n\\nТекст заявки:\\n{message}')
+              f'Номер: #{lead_id}\\nТема: {topic}\\n'
+              f'Подробности и контакты — в защищённой админ-панели.')
     for chat_id in TELEGRAM_NOTIFY_IDS:
         try:
             body=json.dumps({'chat_id':chat_id,'text':text_msg},ensure_ascii=False).encode('utf-8')
@@ -85,6 +88,66 @@ def send_new_lead_telegram(name,email,contact,topic,message,lead_id):
             LOGGER.info('Telegram notification sent for lead #%s.',lead_id)
         except Exception as exc:
             LOGGER.error('Could not send Telegram notification for lead #%s to recipient (%s).',lead_id,type(exc).__name__)
+
+
+def create_automatic_backup():
+    """Create a consistent database + uploads archive and retain the latest seven copies."""
+    stamp=time.strftime('%Y%m%d-%H%M%S',time.gmtime())
+    target=BACKUPS/('cabinet-'+stamp+'.zip')
+    source=sqlite3.connect(DB,timeout=30); snapshot=sqlite3.connect(':memory:')
+    try:
+        source.backup(snapshot)
+        db_bytes=snapshot.serialize()
+        rows=snapshot.execute('SELECT id,filename,mime,path,size FROM attachments ORDER BY id').fetchall()
+    finally:
+        snapshot.close();source.close()
+    temp=target.with_suffix('.tmp')
+    with zipfile.ZipFile(temp,'w',compression=zipfile.ZIP_DEFLATED,compresslevel=5) as archive:
+        archive.writestr('cabinet.sqlite3',db_bytes)
+        manifest={'format':'cabinet-backup-v1','created':int(time.time()),'attachments':[]}
+        for aid,filename,mime,stored_path,size in rows:
+            try:
+                fp=Path(stored_path).resolve()
+                if not fp.is_relative_to(UPLOADS.resolve()) or not fp.is_file():continue
+                name='uploads/'+fp.name
+                archive.write(fp,name)
+                manifest['attachments'].append({'id':aid,'filename':filename,'mime':mime,'path':name,'size':size})
+            except (OSError,ValueError):continue
+        archive.writestr('manifest.json',json.dumps(manifest,ensure_ascii=False,indent=2))
+    os.replace(temp,target)
+    old=sorted(BACKUPS.glob('cabinet-*.zip'),key=lambda p:p.stat().st_mtime,reverse=True)
+    for stale in old[7:]:
+        try:stale.unlink()
+        except OSError:pass
+    LOGGER.info('Automatic backup created.')
+    return target
+
+
+def backup_scheduler():
+    while True:
+        try:create_automatic_backup()
+        except Exception as exc:LOGGER.error('Automatic backup failed (%s).',type(exc).__name__)
+        time.sleep(86400)
+
+
+def notify_new_client_message(lead_id):
+    token=os.getenv('TELEGRAM_BOT_TOKEN','').strip()
+    if not token:return
+    message=(f'💬 Новое сообщение клиента\\nЗаявка: #{lead_id}\\n'
+             f'Откройте защищённую админ-панель для просмотра.')
+    for chat_id in TELEGRAM_NOTIFY_IDS:
+        try:
+            body=json.dumps({'chat_id':chat_id,'text':message},ensure_ascii=False).encode('utf-8')
+            request=urllib.request.Request(f'https://api.telegram.org/bot{token}/sendMessage',data=body,headers={'Content-Type':'application/json'},method='POST')
+            with urllib.request.urlopen(request,timeout=15) as response:
+                if not json.loads(response.read().decode('utf-8')).get('ok'):raise RuntimeError('Telegram API rejected message')
+        except Exception as exc:LOGGER.error('Could not send Telegram message alert (%s).',type(exc).__name__)
+
+
+def record_admin_event(event,success):
+    try:
+        with conn() as c:c.execute('INSERT INTO admin_events(event,success,created) VALUES(?,?,?)',(event,int(bool(success)),int(time.time())))
+    except sqlite3.Error as exc:LOGGER.error('Could not record admin security event (%s).',type(exc).__name__)
 
 
 def pw_hash(password,salt): return hashlib.scrypt(password.encode(),salt=salt,n=2**14,r=8,p=1,dklen=32)
@@ -304,6 +367,14 @@ class H(BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(data)
             return
+        if path=='/api/admin/audit':
+            s=self.require(True)
+            if not s:return
+            with conn() as c:
+                events=c.execute('SELECT event,success,created FROM admin_events ORDER BY id DESC LIMIT 20').fetchall()
+            backups=sorted(BACKUPS.glob('cabinet-*.zip'),key=lambda p:p.stat().st_mtime,reverse=True)
+            latest=backups[0] if backups else None
+            return self.reply(200,{'events':[dict(x) for x in events],'backup':{'available':bool(latest),'created':int(latest.stat().st_mtime) if latest else None,'count':len(backups)}})
         if path=='/api/admin/data':
             s=self.require(True)
             if not s:return
@@ -351,7 +422,10 @@ class H(BaseHTTPRequestHandler):
             return self.reply(200,{'ok':True,'access_code':access_code})
         if path=='/api/admin/login':
             if not ADMIN_PASSWORD:return self.reply(503,{'error':'Администраторский пароль не настроен в переменных сервера.'})
-            if not hmac.compare_digest(str(d.get('password','')),ADMIN_PASSWORD):return self.reply(401,{'error':'Неверный пароль.'})
+            if not hmac.compare_digest(str(d.get('password','')),ADMIN_PASSWORD):
+                record_admin_event('Вход администратора',False)
+                return self.reply(401,{'error':'Неверный пароль.'})
+            record_admin_event('Вход администратора',True)
             s,cookie=self.create_session(admin=True);return self.reply(200,{'ok':True,'csrf':s['csrf']},cookie=cookie)
         if path=='/api/logout':
             s=self.session()
@@ -404,6 +478,7 @@ class H(BaseHTTPRequestHandler):
                 if not own:return self.reply(404,{'error':'Заявка не найдена'})
                 c.execute("INSERT INTO messages(lead_id,sender,body,created) VALUES(?,'client',?,?)",(lead,body,int(time.time())))
                 mid=c.execute('SELECT last_insert_rowid()').fetchone()[0]
+                threading.Thread(target=notify_new_client_message,args=(lead,),daemon=True).start()
                 if file_data is not None:
                     aid=uuid.uuid4().hex;stored=UPLOADS/(aid+ALLOWED_MEDIA[mime]);stored.write_bytes(file_data)
                     c.execute('INSERT INTO attachments(id,message_id,filename,mime,path,size) VALUES(?,?,?,?,?,?)',(aid,mid,filename,mime,str(stored),len(file_data)))
@@ -476,4 +551,5 @@ class LimitedThreadingHTTPServer(ThreadingHTTPServer):
             self._request_slots.release()
 
 if __name__=='__main__':
+    threading.Thread(target=backup_scheduler,daemon=True,name='automatic-backups').start()
     LimitedThreadingHTTPServer(('0.0.0.0',int(os.getenv('PORT','8000'))),H).serve_forever()
