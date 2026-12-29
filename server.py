@@ -54,6 +54,8 @@ with conn() as c:
     CREATE TABLE IF NOT EXISTS status_history(id INTEGER PRIMARY KEY,lead_id INTEGER NOT NULL REFERENCES leads(id) ON DELETE CASCADE,old_status TEXT,new_status TEXT NOT NULL,changed_by TEXT NOT NULL,created INTEGER NOT NULL);
     CREATE TABLE IF NOT EXISTS messages(id INTEGER PRIMARY KEY,lead_id INTEGER NOT NULL REFERENCES leads(id),sender TEXT NOT NULL,body TEXT NOT NULL,created INTEGER NOT NULL,seen INTEGER NOT NULL DEFAULT 0);
     CREATE TABLE IF NOT EXISTS sessions(token TEXT PRIMARY KEY,user_id INTEGER,admin INTEGER NOT NULL DEFAULT 0,csrf TEXT NOT NULL,expires INTEGER NOT NULL);
+    CREATE TABLE IF NOT EXISTS admin_elevations(token_hash TEXT PRIMARY KEY,expires INTEGER NOT NULL,created INTEGER NOT NULL);
+    CREATE INDEX IF NOT EXISTS idx_admin_elevations_expires ON admin_elevations(expires);
     CREATE TABLE IF NOT EXISTS attachments(id TEXT PRIMARY KEY,message_id INTEGER NOT NULL REFERENCES messages(id) ON DELETE CASCADE,filename TEXT NOT NULL,mime TEXT NOT NULL,path TEXT NOT NULL,size INTEGER NOT NULL);
     CREATE TABLE IF NOT EXISTS rate_limits(key TEXT PRIMARY KEY,hits TEXT NOT NULL,updated INTEGER NOT NULL);
     CREATE TABLE IF NOT EXISTS admin_events(id INTEGER PRIMARY KEY, event TEXT NOT NULL, success INTEGER NOT NULL, created INTEGER NOT NULL);
@@ -332,6 +334,24 @@ class H(BaseHTTPRequestHandler):
                 self.reply(403,{'error':message})
                 return None
         return s
+    def require_elevated_admin(self):
+        s=self.require(True)
+        if not s:return None
+        token=''
+        for part in self.headers.get('Cookie','').split(';'):
+            if part.strip().startswith('cabinet_session='):
+                token=part.strip().split('=',1)[1]
+                break
+        if not token:
+            self.reply(401,{'error':'Сессия не найдена. Войдите заново.'});return None
+        digest=hashlib.sha256(token.encode()).hexdigest()
+        now=int(time.time())
+        with conn() as c:
+            row=c.execute('SELECT expires FROM admin_elevations WHERE token_hash=?',(digest,)).fetchone()
+            if not row or row['expires']<=now:
+                c.execute('DELETE FROM admin_elevations WHERE token_hash=?',(digest,))
+                self.reply(403,{'error':'Повторно подтвердите пароль администратора.'});return None
+        return s
     def create_session(self,user_id=None,admin=False,remember=False):
         token=secrets.token_urlsafe(36); csrf=secrets.token_urlsafe(24); lifetime=8*3600 if admin else 86400*(30 if remember else 7); expires=int(time.time()+lifetime); data={'user_id':user_id,'admin':admin,'csrf':csrf,'expires':expires}
         with conn() as c:c.execute('INSERT INTO sessions(token,user_id,admin,csrf,expires) VALUES(?,?,?,?,?)',(token,user_id,int(admin),csrf,expires))
@@ -443,6 +463,24 @@ class H(BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(data)
             return
+        if path=='/api/admin/secure-center':
+            s=self.require(True)
+            if not s:return
+            token=''
+            for part in self.headers.get('Cookie','').split(';'):
+                if part.strip().startswith('cabinet_session='):token=part.strip().split('=',1)[1]
+            digest=hashlib.sha256(token.encode()).hexdigest() if token else ''
+            now=int(time.time())
+            with conn() as c:
+                c.execute('DELETE FROM admin_elevations WHERE expires<=?',(now,))
+                row=c.execute('SELECT expires FROM admin_elevations WHERE token_hash=?',(digest,)).fetchone()
+                elevated=bool(row and row['expires']>now)
+                if not elevated:return self.reply(200,{'elevated':False,'expires':None})
+                counts=c.execute('SELECT (SELECT COUNT(*) FROM users) AS clients,(SELECT COUNT(*) FROM leads) AS leads,(SELECT COUNT(*) FROM sessions WHERE admin=0 AND expires>?) AS client_sessions,(SELECT COUNT(*) FROM sessions WHERE admin=1 AND expires>?) AS admin_sessions',(now,now)).fetchone()
+            backups=sorted(BACKUPS.glob('cabinet-*.zip'),key=lambda p:p.stat().st_mtime,reverse=True)
+            latest=backups[0] if backups else None
+            state=current_site_state()
+            return self.reply(200,{'elevated':True,'expires':row['expires'],'site':state,'clients':counts['clients'],'leads':counts['leads'],'client_sessions':counts['client_sessions'],'admin_sessions':counts['admin_sessions'],'backup_count':len(backups),'latest_backup':int(latest.stat().st_mtime) if latest else None,'latest_backup_bytes':latest.stat().st_size if latest else 0,'database_bytes':DB.stat().st_size if DB.exists() else 0})
         if path=='/api/admin/site-state':
             s=self.require(True)
             if not s:return
@@ -771,6 +809,73 @@ class H(BaseHTTPRequestHandler):
                     if old_token!=token and session.get('admin'):SESSIONS.pop(old_token,None)
             record_admin_event('Завершены другие сессии администратора: '+str(revoked),True)
             return self.reply(200,{'ok':True,'revoked':revoked})
+        if path=='/api/admin/secure-center/unlock':
+            s=self.require(True)
+            if not s:return
+            if not self.check_csrf(s,d):return
+            if not rate_ok('secure-center-unlock:'+ip,limit=5,period=300):return self.reply(429,{'error':'Слишком много попыток. Попробуйте через 5 минут.'})
+            supplied=str(d.get('password') or '')
+            if not ADMIN_PASSWORD or not hmac.compare_digest(supplied,ADMIN_PASSWORD):
+                record_admin_event('Отказ повторной авторизации в секретном центре',False)
+                return self.reply(403,{'error':'Неверный пароль администратора.'})
+            token=''
+            for part in self.headers.get('Cookie','').split(';'):
+                if part.strip().startswith('cabinet_session='):token=part.strip().split('=',1)[1]
+            if not token:return self.reply(401,{'error':'Сессия не найдена.'})
+            now=int(time.time());expires=now+300;digest=hashlib.sha256(token.encode()).hexdigest()
+            with conn() as c:c.execute('INSERT INTO admin_elevations(token_hash,expires,created) VALUES(?,?,?) ON CONFLICT(token_hash) DO UPDATE SET expires=excluded.expires,created=excluded.created',(digest,expires,now))
+            record_admin_event('Повторная авторизация в секретном центре',True)
+            return self.reply(200,{'ok':True,'expires':expires})
+        if path=='/api/admin/secure-center/lock':
+            s=self.require(True)
+            if not s:return
+            if not self.check_csrf(s,d):return
+            token=''
+            for part in self.headers.get('Cookie','').split(';'):
+                if part.strip().startswith('cabinet_session='):token=part.strip().split('=',1)[1]
+            if token:
+                digest=hashlib.sha256(token.encode()).hexdigest()
+                with conn() as c:c.execute('DELETE FROM admin_elevations WHERE token_hash=?',(digest,))
+            record_admin_event('Секретный центр заблокирован',True)
+            return self.reply(200,{'ok':True})
+        if path=='/api/admin/secure-center/action':
+            s=self.require_elevated_admin()
+            if not s:return
+            if not self.check_csrf(s,d):return
+            action=clean(d.get('action'),40);now=int(time.time())
+            if action=='backup_now':
+                target=create_automatic_backup()
+                record_admin_event('Создана резервная копия из секретного центра',True)
+                return self.reply(200,{'ok':True,'backup':target.name,'bytes':target.stat().st_size})
+            if action=='integrity_check':
+                with conn() as c:result=c.execute('PRAGMA quick_check').fetchone()[0]
+                record_admin_event('Проверка целостности БД: '+str(result),result=='ok')
+                return self.reply(200,{'ok':result=='ok','integrity':result})
+            if action=='revoke_client_sessions':
+                with conn() as c:cur=c.execute('DELETE FROM sessions WHERE admin=0');revoked=cur.rowcount
+                with LOCK:
+                    for old_token,session in list(SESSIONS.items()):
+                        if not session.get('admin'):SESSIONS.pop(old_token,None)
+                record_admin_event('Завершены активные сессии клиентов: '+str(revoked),True)
+                return self.reply(200,{'ok':True,'revoked':revoked})
+            if action=='revoke_other_admin_sessions':
+                token=''
+                for part in self.headers.get('Cookie','').split(';'):
+                    if part.strip().startswith('cabinet_session='):token=part.strip().split('=',1)[1]
+                with conn() as c:cur=c.execute('DELETE FROM sessions WHERE admin=1 AND token<>?',(token,));revoked=cur.rowcount
+                with LOCK:
+                    for old_token,session in list(SESSIONS.items()):
+                        if old_token!=token and session.get('admin'):SESSIONS.pop(old_token,None)
+                record_admin_event('Завершены другие сессии администратора из секретного центра: '+str(revoked),True)
+                return self.reply(200,{'ok':True,'revoked':revoked})
+            if action=='site_mode':
+                mode=clean(d.get('mode'),20);reason=clean(d.get('reason'),500)
+                if mode not in ('open','maintenance','closed'):return self.reply(400,{'error':'Недопустимый режим сайта.'})
+                if mode!='open' and not reason:return self.reply(400,{'error':'Укажите причину ограничения доступа.'})
+                with conn() as c:c.execute('UPDATE site_state SET mode=?,reason=?,updated=? WHERE id=1',(mode,reason if mode!='open' else '',now))
+                record_admin_event('Секретный центр: режим сайта '+mode,True)
+                return self.reply(200,{'ok':True,**current_site_state()})
+            return self.reply(400,{'error':'Неизвестная операция.'})
         if path=='/api/admin/site-state':
             s=self.require(True)
             if not s:return
