@@ -439,6 +439,20 @@ class H(BaseHTTPRequestHandler):
             with conn() as c:u=c.execute('SELECT * FROM users WHERE email=?',(email,)).fetchone()
             if not u or not hmac.compare_digest(pw_hash(password,u['salt']),u['pw']):return self.reply(401,{'error':'Неверный email или ключ доступа.'})
             s,cookie=self.create_session(u['id'],remember=bool(d.get('remember')));return self.reply(200,{'ok':True,'csrf':s['csrf']},cookie=cookie)
+        if path=='/api/admin/client-create':
+            s=self.require(True)
+            if not s:return
+            if not self.check_csrf(s,d):return
+            name=clean(d.get('name'),100);contact=clean(d.get('contact'),120);email=clean(d.get('email'),190).lower()
+            if len(name)<2 or len(contact)<3 or not re.fullmatch(r'[^\s@]+@[^\s@]+\.[^\s@]+',email):return self.reply(400,{'error':'Проверьте имя, контакт и email.'})
+            access_code=make_access_code();salt=secrets.token_bytes(16);digest=pw_hash(access_code,salt)
+            try:
+                with conn() as c:
+                    c.execute('INSERT INTO users(name,contact,email,salt,pw,created) VALUES(?,?,?,?,?,?)',(name,contact,email,salt,digest,int(time.time())))
+                    user_id=c.execute('SELECT last_insert_rowid()').fetchone()[0]
+            except sqlite3.IntegrityError:return self.reply(409,{'error':'Аккаунт с таким email уже существует.'})
+            record_admin_event('Создан аккаунт клиента #'+str(user_id),True)
+            return self.reply(200,{'ok':True,'user_id':user_id,'access_code':access_code})
         if path=='/api/admin/client-update':
             s=self.require(True)
             if not s:return
