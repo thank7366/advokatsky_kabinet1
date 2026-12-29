@@ -58,7 +58,7 @@ with conn() as c:
     CREATE TABLE IF NOT EXISTS rate_limits(key TEXT PRIMARY KEY,hits TEXT NOT NULL,updated INTEGER NOT NULL);
     CREATE TABLE IF NOT EXISTS admin_events(id INTEGER PRIMARY KEY, event TEXT NOT NULL, success INTEGER NOT NULL, created INTEGER NOT NULL);
     CREATE TABLE IF NOT EXISTS admin_tasks(id INTEGER PRIMARY KEY,title TEXT NOT NULL,details TEXT NOT NULL DEFAULT '',due_at INTEGER,status TEXT NOT NULL DEFAULT 'Открыта',priority TEXT NOT NULL DEFAULT 'Обычная',lead_id INTEGER REFERENCES leads(id) ON DELETE SET NULL,created INTEGER NOT NULL,updated INTEGER NOT NULL);
-    CREATE INDEX IF NOT EXISTS idx_admin_tasks_due ON admin_tasks(status,due_at);\n    CREATE TABLE IF NOT EXISTS client_finances(id INTEGER PRIMARY KEY,user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,lead_id INTEGER REFERENCES leads(id) ON DELETE SET NULL,kind TEXT NOT NULL CHECK(kind IN ('income','expense')),amount_cents INTEGER NOT NULL CHECK(amount_cents>0),description TEXT NOT NULL DEFAULT '',occurred_at INTEGER NOT NULL,created INTEGER NOT NULL);\n    CREATE INDEX IF NOT EXISTS idx_client_finances_date ON client_finances(occurred_at DESC,id DESC);\n    CREATE INDEX IF NOT EXISTS idx_client_finances_user ON client_finances(user_id,occurred_at DESC);
+    CREATE INDEX IF NOT EXISTS idx_admin_tasks_due ON admin_tasks(status,due_at);\n    CREATE TABLE IF NOT EXISTS client_finances(id INTEGER PRIMARY KEY,user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,lead_id INTEGER REFERENCES leads(id) ON DELETE SET NULL,kind TEXT NOT NULL CHECK(kind IN ('income','expense')),amount_cents INTEGER NOT NULL CHECK(amount_cents>0),description TEXT NOT NULL DEFAULT '',occurred_at INTEGER NOT NULL,created INTEGER NOT NULL);\n    CREATE INDEX IF NOT EXISTS idx_client_finances_date ON client_finances(occurred_at DESC,id DESC);\n    CREATE INDEX IF NOT EXISTS idx_client_finances_user ON client_finances(user_id,occurred_at DESC);\n    CREATE TABLE IF NOT EXISTS consultation_slots(id INTEGER PRIMARY KEY,starts_at INTEGER NOT NULL,duration INTEGER NOT NULL DEFAULT 60,status TEXT NOT NULL DEFAULT 'available',user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,lead_id INTEGER REFERENCES leads(id) ON DELETE SET NULL,message TEXT NOT NULL DEFAULT '',created INTEGER NOT NULL,updated INTEGER NOT NULL,UNIQUE(starts_at));\n    CREATE INDEX IF NOT EXISTS idx_consultation_slots_status_date ON consultation_slots(status,starts_at);
     CREATE TABLE IF NOT EXISTS client_notes(id INTEGER PRIMARY KEY,user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,admin_label TEXT NOT NULL,body TEXT NOT NULL,created INTEGER NOT NULL);
     CREATE TABLE IF NOT EXISTS access_recovery_requests(id INTEGER PRIMARY KEY,user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,email TEXT NOT NULL,contact TEXT NOT NULL,ticket_hash TEXT NOT NULL UNIQUE,message TEXT NOT NULL DEFAULT '',reply TEXT NOT NULL DEFAULT '',status TEXT NOT NULL DEFAULT 'Ожидает проверки',created INTEGER NOT NULL,replied INTEGER);
     CREATE INDEX IF NOT EXISTS idx_access_recovery_status ON access_recovery_requests(status,created DESC);
@@ -455,6 +455,83 @@ class H(BaseHTTPRequestHandler):
             backups=sorted(BACKUPS.glob('cabinet-*.zip'),key=lambda p:p.stat().st_mtime,reverse=True)
             latest=backups[0] if backups else None
             return self.reply(200,{'events':[dict(x) for x in events],'backup':{'available':bool(latest),'created':int(latest.stat().st_mtime) if latest else None,'count':len(backups)}})
+        if path=='/api/consultation-slots':
+            now=int(time.time())
+            with conn() as c:
+                rows=c.execute("SELECT id,starts_at,duration FROM consultation_slots WHERE status='available' AND starts_at>? ORDER BY starts_at LIMIT 100",(now,)).fetchall()
+            return self.reply(200,{'slots':[dict(x) for x in rows]})
+        if path=='/api/admin/consultations':
+            s=self.require(True)
+            if not s:return
+            with conn() as c:
+                rows=c.execute('''SELECT x.id,x.starts_at,x.duration,x.status,x.user_id,x.lead_id,x.message,x.created,u.name AS client_name,u.email AS client_email,u.contact AS client_contact FROM consultation_slots x LEFT JOIN users u ON u.id=x.user_id ORDER BY x.starts_at DESC,x.id DESC LIMIT 500''').fetchall()
+            return self.reply(200,{'slots':[dict(x) for x in rows]})
+        if path=='/api/consultation-booking':
+            s=self.require()
+            if not s:return
+            if s['admin'] or not self.check_csrf(s,d):return self.reply(403,{'error':'Запись доступна только из клиентского кабинета.'})
+            slot_id=parse_positive_id(d.get('slot_id'))
+            message=clean(d.get('message'),500)
+            if slot_id is None:return self.reply(400,{'error':'Выберите время консультации.'})
+            now=int(time.time())
+            with conn() as c:
+                slot=c.execute("SELECT id,starts_at,duration FROM consultation_slots WHERE id=? AND status='available' AND starts_at>?",(slot_id,now)).fetchone()
+                if not slot:return self.reply(409,{'error':'Это время уже занято или недоступно. Обновите список.'})
+                user=c.execute('SELECT name,email,contact FROM users WHERE id=?',(s['user_id'],)).fetchone()
+                if not user:return self.reply(404,{'error':'Аккаунт клиента не найден.'})
+                topic='Запись на консультацию'
+                details='Запрос на консультацию: '+time.strftime('%d.%m.%Y %H:%M',time.localtime(slot['starts_at']))+' ('+str(slot['duration'])+' мин.)'
+                if message:details+='\\nКомментарий: '+message
+                c.execute('INSERT INTO leads(user_id,topic,message,created) VALUES(?,?,?,?)',(s['user_id'],topic,details,now))
+                lead_id=c.execute('SELECT last_insert_rowid()').fetchone()[0]
+                c.execute("INSERT INTO status_history(lead_id,old_status,new_status,changed_by,created) VALUES(?,NULL,'Новая','system',?)",(lead_id,now))
+                cur=c.execute("UPDATE consultation_slots SET status='requested',user_id=?,lead_id=?,message=?,updated=? WHERE id=? AND status='available'",(s['user_id'],lead_id,message,now,slot_id))
+                if not cur.rowcount:return self.reply(409,{'error':'Это время только что заняли. Выберите другое.'})
+                c.execute('INSERT INTO client_events(user_id,action,reason,created) VALUES(?,?,?,?)',(s['user_id'],'Запрошена консультация','Заявка #'+str(lead_id),now))
+            return self.reply(200,{'ok':True,'lead_id':lead_id})
+        if path=='/api/admin/consultations':
+            s=self.require(True)
+            if not s:return
+            if not self.check_csrf(s,d):return
+            action=clean(d.get('action'),20)
+            now=int(time.time())
+            if action=='create':
+                try:starts_at=int(d.get('starts_at',0));duration=int(d.get('duration',60))
+                except (TypeError,ValueError,OverflowError):return self.reply(400,{'error':'Проверьте дату и продолжительность.'})
+                if starts_at<now+300 or starts_at>now+366*86400 or duration not in (30,45,60,90):return self.reply(400,{'error':'Выберите будущее время и допустимую продолжительность.'})
+                with conn() as c:
+                    overlap=c.execute("SELECT id FROM consultation_slots WHERE status IN ('available','requested','confirmed') AND starts_at<? AND starts_at+duration*60>? LIMIT 1",(starts_at+duration*60,starts_at)).fetchone()
+                    if overlap:return self.reply(409,{'error':'Это время пересекается с другой консультацией.'})
+                    try:
+                        c.execute("INSERT INTO consultation_slots(starts_at,duration,status,created,updated) VALUES(?,?,'available',?,?)",(starts_at,duration,now,now))
+                    except sqlite3.IntegrityError:return self.reply(409,{'error':'Такое время уже добавлено.'})
+                    slot_id=c.execute('SELECT last_insert_rowid()').fetchone()[0]
+                record_admin_event('Добавлено время консультации #'+str(slot_id),True)
+                return self.reply(200,{'ok':True,'slot_id':slot_id})
+            slot_id=parse_positive_id(d.get('slot_id'))
+            if slot_id is None:return self.reply(400,{'error':'Некорректная запись.'})
+            if action=='delete':
+                with conn() as c:
+                    row=c.execute('SELECT status FROM consultation_slots WHERE id=?',(slot_id,)).fetchone()
+                    if not row:return self.reply(404,{'error':'Время не найдено.'})
+                    if row['status'] in ('requested','confirmed'):return self.reply(409,{'error':'Сначала отмените или завершите подтверждённую запись.'})
+                    c.execute('DELETE FROM consultation_slots WHERE id=?',(slot_id,))
+                record_admin_event('Удалено время консультации #'+str(slot_id),True)
+                return self.reply(200,{'ok':True})
+            status=clean(d.get('status'),20)
+            if status not in ('confirmed','cancelled','completed'):return self.reply(400,{'error':'Недопустимый статус консультации.'})
+            with conn() as c:
+                row=c.execute('SELECT user_id,lead_id FROM consultation_slots WHERE id=?',(slot_id,)).fetchone()
+                if not row:return self.reply(404,{'error':'Запись не найдена.'})
+                if row['user_id'] is None:return self.reply(400,{'error':'На это время ещё никто не записался.'})
+                c.execute('UPDATE consultation_slots SET status=?,updated=? WHERE id=?',(status,now,slot_id))
+                if status=='cancelled' and row['lead_id']:
+                    current=c.execute('SELECT status FROM leads WHERE id=?',(row['lead_id'],)).fetchone()
+                    if current and current['status']!='Завершена':
+                        c.execute("UPDATE leads SET status='Завершена' WHERE id=?",(row['lead_id'],))
+                        c.execute("INSERT INTO status_history(lead_id,old_status,new_status,changed_by,created) VALUES(?,?,'Завершена','admin',?)",(row['lead_id'],current['status'],now))
+            record_admin_event('Статус консультации #'+str(slot_id)+': '+status,True)
+            return self.reply(200,{'ok':True})
         if path=='/api/admin/finance':
             s=self.require(True)
             if not s:return
