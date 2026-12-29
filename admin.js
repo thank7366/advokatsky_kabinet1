@@ -136,6 +136,7 @@ function renderClients(){
 
  const f=$('clientEdit');f.elements.name.value=c.name;f.elements.email.value=c.email;f.elements.contact.value=c.contact;
  $('clientPreview').href='/account?admin_preview=1&user_id='+encodeURIComponent(c.id);
+ loadClientNotes(c.id);
  $('clientLeads').innerHTML='';
  const own=leads.filter(l=>l.user_id===c.id);
  if(!own.length)$('clientLeads').innerHTML='<div class="empty">У клиента пока нет заявок.</div>';
@@ -196,6 +197,26 @@ $('copyClient').onclick=async()=>{
  const c=clients.find(x=>x.id===selectedClient);if(!c)return;
  const value=['Клиент: '+c.name,'Email: '+c.email,'Контакт: '+c.contact,'ID: '+c.id].join('\n');
  try{await navigator.clipboard.writeText(value);$('clientNotice').textContent='Контакты скопированы.'}catch(e){$('clientNotice').textContent='Копирование недоступно в этом браузере.'}
+};
+async function loadClientNotes(userId){
+ const target=$('clientNotes');if(!target)return;
+ target.innerHTML='<div class="empty">Загрузка заметок…</div>';
+ try{
+  const d=await api('/api/admin/client-notes?user_id='+encodeURIComponent(userId));
+  if(userId!==selectedClient)return;
+  const rows=d.notes||[];
+  target.innerHTML=rows.length?rows.map(n=>'<article class="msg"><small>'+esc(n.admin_label)+' · '+new Date(n.created*1000).toLocaleString('ru-RU')+'</small><div>'+esc(n.body)+'</div></article>').join(''):'<div class="empty">Внутренних заметок пока нет.</div>';
+ }catch(e){target.innerHTML='<div class="empty">'+esc(e.message)+'</div>'}
+}
+$('clientNoteForm').onsubmit=async e=>{
+ e.preventDefault();if(!selectedClient)return;
+ const body=e.target.elements.body.value.trim();if(body.length<2)return;
+ const b=e.target.querySelector('button[type="submit"]');b.disabled=true;$('clientNoteNotice').textContent='Сохранение…';
+ try{
+  await api('/api/admin/client-note',{user_id:selectedClient,body,csrf});
+  e.target.reset();$('clientNoteNotice').textContent='Заметка сохранена.';await loadClientNotes(selectedClient);
+ }catch(x){$('clientNoteNotice').textContent=x.message}
+ finally{b.disabled=false}
 };
 $('copyClientKey').onclick=async()=>{try{await navigator.clipboard.writeText($('newClientKeyValue').textContent);$('clientNotice').textContent='Ключ скопирован.'}catch(e){$('clientNotice').textContent='Выделите ключ и скопируйте вручную.'}};
 
