@@ -1,4 +1,4 @@
-let csrf='',leads=[],messages=[],history=[],selected=0;
+let csrf='',leads=[],messages=[],history=[],selected=0,adminPreview=false,adminUserId=0;
 const unreadByLead=new Set();
 let knownAdminMessageIds=new Set(),firstRefresh=true,toastTimer=0;
 const $=id=>document.getElementById(id);
@@ -33,7 +33,31 @@ function showAccessKey(code,intro){
 }
 $('copyKey').onclick=async()=>{try{await navigator.clipboard.writeText($('keyCode').textContent);$('copyKey').textContent='Скопировано'}catch(e){$('keyIntro').textContent='Выделите ключ и скопируйте его вручную.'}};
 $('hideKey').onclick=()=>{$('keyPanel').classList.add('hidden');$('keyPanel').style.cssText='';$('keyPanel').removeAttribute('role');$('keyPanel').removeAttribute('aria-modal')};
-async function enter(){const me=await api('/api/me');const params=new URLSearchParams(location.search);const preview=params.get('admin_preview')==='1';if(preview&&me.authenticated&&me.admin){csrf=me.csrf;const userId=params.get('user_id');if(!/^[1-9][0-9]*$/.test(userId||''))throw Error('Не указан клиент для просмотра.');const data=await api('/api/admin/client-preview?user_id='+encodeURIComponent(userId));leads=data.leads||[];messages=data.messages||[];history=data.history||[];$('auth').classList.add('hidden');$('cabinet').classList.remove('hidden');$('welcome').textContent='Просмотр аккаунта клиента: '+data.user.name+' · '+data.user.email+' (только чтение)';$('newLead').classList.add('hidden');$('sendMessage').classList.add('hidden');$('keyPanel').classList.add('hidden');$('logout').textContent='Вернуться в админ-панель';$('logout').onclick=()=>location.href='/admin';const notice=document.createElement('div');notice.className='panel';notice.style.borderLeft='3px solid #b9c2cc';notice.textContent='Режим администратора: просмотр заявок и переписки без возможности отправлять сообщения или изменять данные клиента.';$('cabinet').prepend(notice);await refresh(false);return}if(!me.authenticated||me.admin)return;csrf=me.csrf;$('auth').classList.add('hidden');$('cabinet').classList.remove('hidden');$('welcome').textContent=`Здравствуйте, ${me.user.name}. Здесь находятся ваши заявки и ответы.`;await refresh(false);const pending=sessionStorage.getItem('pendingLead');if(pending){sessionStorage.removeItem('pendingLead');try{const d=JSON.parse(pending);await api('/api/leads',{topic:d.topic,message:`Имя: ${d.name}\nКонтакт: ${d.contact}\n\n${d.message||'Прошу связаться со мной.'}`,csrf});$('leadNotice').textContent='Заявка с главной страницы отправлена.';await refresh(false)}catch(e){$('leadNotice').textContent=e.message}}}
+async function enter(){const me=await api('/api/me');const params=new URLSearchParams(location.search);const preview=params.get('admin_preview')==='1';if(preview&&me.authenticated&&me.admin){
+ csrf=me.csrf;adminPreview=true;adminUserId=Number(params.get('user_id'));
+ if(!Number.isSafeInteger(adminUserId)||adminUserId<=0)throw Error('Не указан клиент для просмотра.');
+ const data=await api('/api/admin/client-preview?user_id='+encodeURIComponent(adminUserId));
+ leads=data.leads||[];messages=data.messages||[];history=data.history||[];
+ $('auth').classList.add('hidden');$('cabinet').classList.remove('hidden');
+ $('welcome').textContent='Администрирование профиля: '+data.user.name+' · '+data.user.email;
+ $('logout').textContent='Вернуться в админ-панель';$('logout').onclick=()=>location.href='/admin';
+ const notice=document.createElement('div');notice.className='panel';notice.style.borderLeft='3px solid #b9c2cc';
+ notice.innerHTML='<b>Полный доступ администратора</b><p class="muted" style="margin:6px 0 0">Вы работаете с аккаунтом клиента через защищённую админ-сессию. Все действия выполняются от имени администратора и записываются в журнал. Сообщения не маскируются под клиента.</p>';
+ $('cabinet').prepend(notice);
+ const tools=document.createElement('section');tools.className='panel';tools.id='adminProfileTools';
+ tools.innerHTML='<h2>Управление профилем клиента</h2><form id="adminProfileForm"><label class="field"><span>Имя</span><input name="name" maxlength="100" required></label><label class="field"><span>Email</span><input name="email" type="email" maxlength="190" required></label><label class="field"><span>Контакт</span><input name="contact" maxlength="120" required></label><button class="btn" type="submit">Сохранить профиль</button><span id="adminProfileNotice" class="muted"></span></form><div class="attach-actions" style="margin-top:14px"><button id="adminBanToggle" class="btn" type="button"></button><button id="adminArchiveToggle" class="btn" type="button"></button><button id="adminRefreshProfile" class="btn" type="button">Обновить профиль</button></div><div class="status-timeline"><b>Статус доступа</b><span id="adminProfileStatus"></span></div>';
+ $('cabinet').prepend(tools);
+ $('adminProfileForm').elements.name.value=data.user.name;$('adminProfileForm').elements.email.value=data.user.email;$('adminProfileForm').elements.contact.value=data.user.contact;
+ function updateAdminProfileState(user){$('adminBanToggle').textContent=user.banned?'Разблокировать клиента':'Заблокировать клиента';$('adminBanToggle').disabled=!!user.archived;$('adminArchiveToggle').textContent=user.archived?'Восстановить из архива':'Переместить в архив';$('adminProfileStatus').textContent=user.archived?'В архиве':(user.banned?'Заблокирован: '+(user.ban_reason||'причина не указана'):'Активен');}
+ updateAdminProfileState(data.user);
+ $('adminProfileForm').onsubmit=async e=>{e.preventDefault();const button=e.target.querySelector('button');button.disabled=true;try{const fields=Object.fromEntries(new FormData(e.target));await api('/api/admin/client-update',{...fields,user_id:adminUserId,csrf});$('adminProfileNotice').textContent='Профиль сохранён.';await refresh(false)}catch(x){$('adminProfileNotice').textContent=x.message}finally{button.disabled=false}};
+ $('adminBanToggle').onclick=async()=>{const banning=!data.user.banned;let reason='';if(banning){reason=prompt('Причина блокировки клиента:','Ограничение доступа администратором')||'';if(!reason.trim())return}if(!confirm(banning?'Заблокировать аккаунт клиента?':'Разблокировать аккаунт клиента?'))return;try{await api('/api/admin/client-status',{user_id:adminUserId,banned:banning,reason,csrf});const updated=await api('/api/admin/client-preview?user_id='+adminUserId);data.user=updated.user;updateAdminProfileState(data.user);$('adminProfileNotice').textContent=banning?'Клиент заблокирован.':'Клиент разблокирован.'}catch(x){$('adminProfileNotice').textContent=x.message}};
+ $('adminArchiveToggle').onclick=async()=>{const archiving=!data.user.archived;let reason='';if(archiving){reason=prompt('Причина переноса в архив:','Обращение завершено')||'';if(!reason.trim())return}if(!confirm(archiving?'Переместить аккаунт в архив?':'Восстановить аккаунт из архива?'))return;try{await api('/api/admin/client-archive',{user_id:adminUserId,archived:archiving,reason,csrf});const updated=await api('/api/admin/client-preview?user_id='+adminUserId);data.user=updated.user;updateAdminProfileState(data.user);$('adminProfileNotice').textContent=archiving?'Аккаунт помещён в архив.':'Аккаунт восстановлен.'}catch(x){$('adminProfileNotice').textContent=x.message}};
+ $('adminRefreshProfile').onclick=async()=>{try{const updated=await api('/api/admin/client-preview?user_id='+adminUserId);data.user=updated.user;leads=updated.leads||[];messages=updated.messages||[];history=updated.history||[];$('adminProfileForm').elements.name.value=data.user.name;$('adminProfileForm').elements.email.value=data.user.email;$('adminProfileForm').elements.contact.value=data.user.contact;updateAdminProfileState(data.user);renderLeads();if(selected)renderChat();$('adminProfileNotice').textContent='Данные обновлены.'}catch(x){$('adminProfileNotice').textContent=x.message}};
+ $('newLead').classList.remove('hidden');$('newLead').querySelector('h2')?.replaceWith(Object.assign(document.createElement('h2'),{textContent:'Создать заявку в аккаунте клиента'}));
+ $('sendMessage').classList.remove('hidden');$('keyPanel').classList.add('hidden');
+ await refresh(false);return
+}if(!me.authenticated||me.admin)return;csrf=me.csrf;$('auth').classList.add('hidden');$('cabinet').classList.remove('hidden');$('welcome').textContent=`Здравствуйте, ${me.user.name}. Здесь находятся ваши заявки и ответы.`;await refresh(false);const pending=sessionStorage.getItem('pendingLead');if(pending){sessionStorage.removeItem('pendingLead');try{const d=JSON.parse(pending);await api('/api/leads',{topic:d.topic,message:`Имя: ${d.name}\nКонтакт: ${d.contact}\n\n${d.message||'Прошу связаться со мной.'}`,csrf});$('leadNotice').textContent='Заявка с главной страницы отправлена.';await refresh(false)}catch(e){$('leadNotice').textContent=e.message}}}
 async function refresh(detect=true){
   const params=new URLSearchParams(location.search);
   const d=params.get('admin_preview')==='1'
@@ -70,7 +94,7 @@ function renderChat(){
     e.innerHTML=`<small>${m.sender==='admin'?'Адвокатский кабинет':'Вы'} · ${new Date(m.created*1000).toLocaleString()}</small><div>${esc(m.body)}</div>`+media;
     $('chat').append(e);
   });
-  if(new URLSearchParams(location.search).get('admin_preview')!=='1')$('sendMessage').classList.remove('hidden');
+  $('sendMessage').classList.remove('hidden');
 }
 function esc(s){return String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
 function rememberEmail(email,enabled){
@@ -87,13 +111,20 @@ $('register').onsubmit=async e=>{e.preventDefault();try{
  rememberEmail(d.email,$('rememberRegisterEmail').checked);
  const result=await api('/api/register',d);await enter();showAccessKey(result.access_code,'Это ваш персональный ключ. Скопируйте и сохраните его сейчас: повторно показать этот же ключ система не сможет.');
 }catch(x){$('authError').textContent=x.message}};
-$('newLead').onsubmit=async e=>{e.preventDefault();try{const d=Object.fromEntries(new FormData(e.target));await api('/api/leads',{...d,csrf});e.target.reset();$('leadNotice').textContent='Заявка отправлена.';await refresh(false)}catch(x){$('leadNotice').textContent=x.message}};
+$('newLead').onsubmit=async e=>{e.preventDefault();try{const d=Object.fromEntries(new FormData(e.target));if(adminPreview){await api('/api/admin/client-lead-create',{...d,user_id:adminUserId,csrf});e.target.reset();$('leadNotice').textContent='Заявка создана в аккаунте клиента от имени администратора.'}else{await api('/api/leads',{...d,csrf});e.target.reset();$('leadNotice').textContent='Заявка отправлена.'}await refresh(false)}catch(x){$('leadNotice').textContent=x.message}};
 function showSelectedFile(input){const f=input.files[0];if(f){$('photoFile').value=input.id==='photoFile'?input.value:'';$('videoFile').value=input.id==='videoFile'?input.value:'';$('selectedFile').textContent=f.name+' · '+(f.size/1024/1024).toFixed(2)+' МБ'}else $('selectedFile').textContent='Файл не выбран'}
 $('photoComingSoon').onclick=()=>{$('chatNotice').textContent='Данная функция разрабатывается и в скором времени будет реализована.'};
 $('photoFile').onchange=()=>showSelectedFile($('photoFile'));
 $('videoFile').onchange=()=>showSelectedFile($('videoFile'));
 $('sendMessage').onsubmit=async e=>{e.preventDefault();try{
- const d=Object.fromEntries(new FormData(e.target));const file=$('photoFile').files[0]||$('videoFile').files[0];let attachment=null;
+ const d=Object.fromEntries(new FormData(e.target));
+ if(adminPreview){
+  if(!selected)throw Error('Сначала выберите заявку клиента.');
+  const current=leads.find(item=>item.id===selected);if(!current)throw Error('Заявка не найдена.');
+  await api('/api/admin/reply',{lead_id:selected,body:d.body||'',status:current.status==='Новая'?'В работе':current.status,csrf});
+  e.target.reset();$('chatNotice').textContent='Ответ отправлен клиенту от имени администратора.';await refresh(false);return;
+ }
+ const file=$('photoFile').files[0]||$('videoFile').files[0];let attachment=null;
  if(file){if(file.size>50*1024*1024)throw Error('Максимальный размер файла — 50 МБ.');const ext=(file.name.split('.').pop()||'').toLowerCase();const byExt={jpg:'image/jpeg',jpeg:'image/jpeg',png:'image/png',gif:'image/gif',webp:'image/webp',heic:'image/heic',heif:'image/heic',avif:'image/avif',mp4:'video/mp4',webm:'video/webm',mov:'video/quicktime',m4v:'video/mp4'};const supported=['image/jpeg','image/png','image/gif','image/webp','image/heic','video/mp4','video/webm','video/quicktime'];const mime=supported.includes(file.type)?file.type:(byExt[ext]||'');if(!mime)throw Error('Формат не поддерживается. Выберите JPG, PNG, GIF, WEBP, HEIC, MP4, WEBM или MOV.');attachment={name:file.name,mime,data:await new Promise((resolve,reject)=>{const r=new FileReader();r.onload=()=>{const result=String(r.result||'');const comma=result.indexOf(',');if(comma<0)return reject(Error('Браузер не смог подготовить файл к отправке.'));resolve('data:'+mime+';base64,'+result.slice(comma+1))};r.onerror=()=>reject(Error('Браузер не смог прочитать файл. Попробуйте выбрать его ещё раз.'));r.onabort=()=>reject(Error('Чтение файла было прервано.'));try{r.readAsDataURL(file)}catch(err){reject(Error('Не удалось открыть файл: '+(err.message||'ошибка чтения')))}})}}
  if(!String(d.body||'').trim()&&!attachment)throw Error('Напишите сообщение или прикрепите фото/видео.');
  await api('/api/messages',{body:d.body||'',attachment,lead_id:selected,csrf});e.target.reset();$('selectedFile').textContent='Файл не выбран';$('chatNotice').textContent='Сообщение отправлено.';await refresh(false)
