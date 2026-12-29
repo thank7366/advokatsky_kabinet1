@@ -503,8 +503,8 @@ class H(BaseHTTPRequestHandler):
             message=clean(d.get('message'),500)
             if not re.fullmatch(r'[^\s@]+@[^\s@]+\.[^\s@]+',email) or len(contact)<3:
                 return self.reply(400,{'error':'Укажите корректный email и контакт.'})
-            if not rate_ok('recovery-email:'+hashlib.sha256(email.encode()).hexdigest(),limit=3,period=3600):
-                return self.reply(429,{'error':'Заявки с этого email можно отправлять не чаще трёх раз в час.'})
+            if not rate_ok('recovery-email:'+hashlib.sha256(email.encode()).hexdigest(),limit=1,period=60):
+                return self.reply(429,{'error':'Заявки с этого email можно отправлять не чаще одного раза в минуту.'})
             with conn() as c:
                 user=c.execute('SELECT id,name,banned,archived FROM users WHERE email=?',(email,)).fetchone()
                 if not user:return self.reply(200,{'ok':True,'ticket':secrets.token_urlsafe(36),'message':'Если данные совпадают с аккаунтом, заявка будет доступна администратору.'})
