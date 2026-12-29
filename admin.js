@@ -284,11 +284,64 @@ $('clientEdit').onsubmit=async e=>{
  catch(x){$('clientNotice').textContent=x.message}
  finally{button.disabled=false}
 };
+function askClientStatusAction(banning,client){
+ return new Promise(resolve=>{
+  document.getElementById('clientStatusMotion')?.remove();
+  if(!document.getElementById('clientStatusMotionStyles')){
+   const style=document.createElement('style');style.id='clientStatusMotionStyles';
+   style.textContent=\`
+   #clientStatusMotion{position:fixed;inset:0;z-index:9999;display:grid;place-items:center;padding:18px;background:rgba(3,7,12,.8);backdrop-filter:blur(9px);opacity:0;transition:opacity .22s ease}
+   #clientStatusMotion.show{opacity:1}
+   #clientStatusMotion .csm-card{width:min(480px,100%);background:#111820;color:#eef3f8;border:1px solid #ffffff24;border-radius:20px;padding:22px;box-shadow:0 24px 90px #000b;transform:translateY(16px) scale(.97);transition:transform .28s cubic-bezier(.2,.8,.2,1)}
+   #clientStatusMotion.show .csm-card{transform:none}
+   #clientStatusMotion .csm-stage{height:190px;position:relative;overflow:hidden;border-radius:15px;margin:14px 0 18px;background:radial-gradient(ellipse at 50% 100%,#263c4b 0,transparent 65%),linear-gradient(145deg,#17232d,#0b1118);display:flex;align-items:end;justify-content:center}
+   #clientStatusMotion .csm-floor{position:absolute;bottom:20px;left:8%;right:8%;height:2px;background:#8ba3b655}
+   #clientStatusMotion .csm-guard{position:absolute;z-index:2;left:9%;bottom:27px;font-size:58px;filter:drop-shadow(0 8px 7px #0008);animation:csmGuard .7s ease both}
+   #clientStatusMotion .csm-person{position:absolute;z-index:2;left:42%;bottom:27px;font-size:58px;filter:drop-shadow(0 8px 7px #0008);transition:transform .9s cubic-bezier(.2,.8,.2,1),opacity .5s}
+   #clientStatusMotion .csm-bars{position:absolute;z-index:3;left:35%;right:15%;bottom:20px;height:135px;display:flex;justify-content:space-around;align-items:stretch;pointer-events:none}
+   #clientStatusMotion .csm-bars i{display:block;width:7px;border-radius:6px;background:linear-gradient(90deg,#7f98a9,#d4e0e8 45%,#62798a);box-shadow:0 0 12px #9dc5df22;transform-origin:bottom;transition:transform .8s cubic-bezier(.2,.8,.2,1),opacity .8s}
+   #clientStatusMotion .csm-bars:before,#clientStatusMotion .csm-bars:after{content:'';position:absolute;left:0;right:0;height:7px;border-radius:5px;background:#9fb3c1;box-shadow:0 2px 6px #0008}
+   #clientStatusMotion .csm-bars:before{top:0}#clientStatusMotion .csm-bars:after{bottom:0}
+   #clientStatusMotion.locking .csm-person{transform:translateX(42px)}
+   #clientStatusMotion.unlocking .csm-person{transform:translateX(150px)}
+   #clientStatusMotion.unlocking .csm-bars i{transform:scaleY(.04) translateY(-110px);opacity:.2}
+   #clientStatusMotion .csm-caption{text-align:center;color:#b8c7d2;font-size:13px;margin-top:8px}
+   #clientStatusMotion .csm-title{font-size:20px;font-weight:750;margin:0}
+   #clientStatusMotion .csm-input{width:100%;box-sizing:border-box;background:#0b1118;color:#fff;border:1px solid #ffffff30;border-radius:10px;padding:12px;margin:10px 0 4px;font:inherit}
+   #clientStatusMotion .csm-actions{display:flex;gap:10px;justify-content:flex-end;flex-wrap:wrap;margin-top:16px}
+   #clientStatusMotion .csm-actions button{border:1px solid #ffffff26;border-radius:10px;padding:11px 15px;font:inherit;font-weight:650;cursor:pointer}
+   #clientStatusMotion .csm-cancel{background:#26323c;color:#e8eef3}
+   #clientStatusMotion .csm-confirm{background:var(--csm-action,#9b3d45);color:white}
+   #clientStatusMotion .csm-confirm:disabled{opacity:.45;cursor:not-allowed}
+   @keyframes csmGuard{from{transform:translateX(-12px);opacity:.3}to{transform:none;opacity:1}}
+   @media(prefers-reduced-motion:reduce){#clientStatusMotion,#clientStatusMotion .csm-card,#clientStatusMotion .csm-person,#clientStatusMotion .csm-bars i{transition:none!important;animation:none!important}}
+   \`;
+   document.head.append(style);
+  }
+  const overlay=document.createElement('div');overlay.id='clientStatusMotion';overlay.className=banning?'locking':'unlocking';
+  overlay.style.setProperty('--csm-action',banning?'#9b3d45':'#287c62');
+  overlay.innerHTML='<div class="csm-card" role="dialog" aria-modal="true" aria-labelledby="csmTitle"><h2 class="csm-title" id="csmTitle"></h2><div class="csm-stage"><div class="csm-floor"></div><div class="csm-guard" aria-hidden="true">👮</div><div class="csm-person" aria-hidden="true">🧍</div><div class="csm-bars" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div></div><div class="csm-caption"></div><label class="csm-reason-label"></label><input class="csm-input" type="text" maxlength="250"><div class="csm-actions"><button type="button" class="csm-cancel">Отмена</button><button type="button" class="csm-confirm"></button></div></div>';
+  const title=overlay.querySelector('.csm-title'),caption=overlay.querySelector('.csm-caption'),label=overlay.querySelector('.csm-reason-label'),input=overlay.querySelector('.csm-input'),confirmButton=overlay.querySelector('.csm-confirm');
+  title.textContent=banning?'Заблокировать клиента?':'Разблокировать клиента?';
+  caption.textContent=banning?'Охранник закрывает решётку. Доступ клиента будет приостановлен.':'Охранник открывает решётку, и клиент выходит. Доступ снова будет разрешён.';
+  label.textContent=banning?'Причина блокировки':'';
+  input.placeholder='Укажите причину блокировки';input.value=banning?'Нарушение правил использования кабинета':'';input.hidden=!banning;label.hidden=!banning;
+  confirmButton.textContent=banning?'Закрыть доступ':'Открыть доступ';confirmButton.disabled=banning&&!input.value.trim();
+  const close=value=>{overlay.classList.remove('show');setTimeout(()=>overlay.remove(),180);resolve(value)};
+  overlay.querySelector('.csm-cancel').onclick=()=>close(null);
+  confirmButton.onclick=()=>close(banning?input.value.trim():'');
+  input.addEventListener('input',()=>confirmButton.disabled=!input.value.trim());
+  overlay.addEventListener('click',e=>{if(e.target===overlay)close(null)});
+  const onKey=e=>{if(e.key==='Escape'&&document.getElementById('clientStatusMotion')===overlay){document.removeEventListener('keydown',onKey);close(null)}};
+  document.addEventListener('keydown',onKey);
+  document.body.append(overlay);requestAnimationFrame(()=>overlay.classList.add('show'));
+ });
+}
 $('toggleClientBan').onclick=async()=>{
  const c=clients.find(x=>x.id===selectedClient);if(!c)return;
  const banning=!c.banned;
- let reason='';
- if(banning){reason=prompt('Укажите причину блокировки клиента:', 'Нарушение правил использования кабинета')||'';if(!reason.trim()){$('clientNotice').textContent='Блокировка отменена: укажите причину.';return}}
+ const reason=await askClientStatusAction(banning,c);
+ if(reason===null)return;
  const button=$('toggleClientBan');button.disabled=true;$('clientNotice').textContent=banning?'Блокировка клиента…':'Разблокировка клиента…';
  try{
   await api('/api/admin/client-status',{user_id:selectedClient,banned:banning,reason,csrf});
