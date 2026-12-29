@@ -1,4 +1,4 @@
-let csrf='',leads=[],messages=[],history=[],selected=0,onlyUnread=false,loading=false,lastLoadedAt=null;
+let csrf='',leads=[],messages=[],history=[],clients=[],selected=0,selectedClient=0,onlyUnread=false,loading=false,lastLoadedAt=null;
 let knownClientMessageIds=new Set(),hasLoadedMessages=false,incomingNoticeTimer=0;
 const $=id=>document.getElementById(id);
 async function api(url,data){
@@ -67,7 +67,7 @@ function render(){
 }
 async function load(silent=false){
  if(loading)return;loading=true;$('refresh').disabled=true;
- try{const d=await api('/api/admin/data');leads=d.leads||[];messages=d.messages||[];history=d.history||[];const incoming=messages.filter(m=>m.sender==='client');if(hasLoadedMessages){const fresh=incoming.filter(m=>!knownClientMessageIds.has(m.id));if(fresh.length)showIncomingNotice(fresh[fresh.length-1])}knownClientMessageIds=new Set(incoming.map(m=>m.id));hasLoadedMessages=true;render();lastLoadedAt=new Date();$('updated').textContent='Обновлено: '+lastLoadedAt.toLocaleTimeString('ru-RU');updateSettings(true)}
+ try{const d=await api('/api/admin/data');leads=d.leads||[];messages=d.messages||[];history=d.history||[];try{const cd=await api('/api/admin/clients');clients=cd.clients||[];renderClients()}catch(clientError){$('clientList').innerHTML='<div class="empty">Не удалось загрузить список клиентов: '+esc(clientError.message)+'</div>'}const incoming=messages.filter(m=>m.sender==='client');if(hasLoadedMessages){const fresh=incoming.filter(m=>!knownClientMessageIds.has(m.id));if(fresh.length)showIncomingNotice(fresh[fresh.length-1])}knownClientMessageIds=new Set(incoming.map(m=>m.id));hasLoadedMessages=true;render();lastLoadedAt=new Date();$('updated').textContent='Обновлено: '+lastLoadedAt.toLocaleTimeString('ru-RU');updateSettings(true)}
  catch(e){updateSettings(false,e.message);if(!silent)$('notice').textContent=e.message}
  finally{loading=false;$('refresh').disabled=false}
 }
@@ -102,6 +102,71 @@ $('settingsToggle').onclick=()=>{$('settingsPanel').classList.toggle('hidden');i
 $('settingsClose').onclick=()=>$('settingsPanel').classList.add('hidden');
 addEventListener('online',()=>updateSettings(!!lastLoadedAt));addEventListener('offline',()=>updateSettings(false,'Нет соединения'));
 
+
+
+function clientDate(value){return value?new Date(value*1000).toLocaleDateString('ru-RU'):'—'}
+function renderClients(){
+ const q=$('clientSearch').value.trim().toLocaleLowerCase('ru'),sort=$('clientSort').value;
+ let rows=clients.filter(c=>[c.id,c.name,c.email,c.contact].join(' ').toLocaleLowerCase('ru').includes(q));
+ if(sort==='active')rows.sort((a,b)=>(b.last_lead||0)-(a.last_lead||0));
+ else if(sort==='unread')rows.sort((a,b)=>b.unread_count-a.unread_count||b.created-a.created);
+ else if(sort==='many')rows.sort((a,b)=>b.lead_count-a.lead_count||b.created-a.created);
+ else rows.sort((a,b)=>b.created-a.created);
+ $('clientTotal').textContent=clients.length;
+ $('clientWithLeads').textContent=clients.filter(c=>c.lead_count>0).length;
+ $('clientUnread').textContent=clients.reduce((n,c)=>n+c.unread_count,0);
+ const week=Date.now()/1000-7*86400;
+ $('clientNew').textContent=clients.filter(c=>c.created>=week).length;
+ $('clientList').innerHTML='';
+ if(!rows.length){$('clientList').innerHTML='<div class="empty">Клиенты не найдены.</div>';return}
+ rows.forEach(c=>{
+  const e=document.createElement('button');e.type='button';e.className='item'+(selectedClient===c.id?' active':'');e.style.cssText='display:block;width:100%;text-align:left;color:inherit;background:transparent;font:inherit';
+  e.innerHTML='<div class="item-head"><b>'+esc(c.name)+'</b>'+(c.unread_count?'<span class="unread-badge">'+c.unread_count+' новых</span>':'')+'</div><div class="item-topic">'+esc(c.email)+'</div><div class="toolbar"><small>№'+c.id+' · '+c.lead_count+' заявок · регистрация '+clientDate(c.created)+'</small></div>';
+  e.onclick=()=>selectClient(c.id);$('clientList').append(e);
+ });
+ const c=clients.find(x=>x.id===selectedClient);
+ if(!c){$('clientEmpty').classList.remove('hidden');$('clientDetails').classList.add('hidden');return}
+ $('clientEmpty').classList.add('hidden');$('clientDetails').classList.remove('hidden');
+ $('clientTitle').textContent='Клиент: '+c.name+' · №'+c.id;
+ $('clientMeta').innerHTML='<div class="detail"><span>EMAIL</span><b>'+esc(c.email)+'</b></div><div class="detail"><span>КОНТАКТ</span><b>'+esc(c.contact)+'</b></div><div class="detail"><span>РЕГИСТРАЦИЯ</span><b>'+clientDate(c.created)+'</b></div><div class="detail"><span>ПОСЛЕДНЯЯ ЗАЯВКА</span><b>'+clientDate(c.last_lead)+'</b></div><div class="detail"><span>ЗАЯВОК</span><b>'+c.lead_count+'</b></div><div class="detail"><span>НЕПРОЧИТАННЫХ СООБЩЕНИЙ</span><b>'+c.unread_count+'</b></div>';
+ const f=$('clientEdit');f.elements.name.value=c.name;f.elements.email.value=c.email;f.elements.contact.value=c.contact;
+ $('clientPreview').href='/account?admin_preview=1&user_id='+encodeURIComponent(c.id);
+ $('clientLeads').innerHTML='';
+ const own=leads.filter(l=>l.user_id===c.id);
+ if(!own.length)$('clientLeads').innerHTML='<div class="empty">У клиента пока нет заявок.</div>';
+ own.forEach(l=>{
+  const e=document.createElement('button');e.type='button';e.className='item';e.style.cssText='display:block;width:100%;text-align:left;color:inherit;background:transparent;font:inherit';
+  e.innerHTML='<b>Заявка №'+l.id+' · '+esc(l.topic)+'</b><div class="toolbar"><span class="status '+statusClass(l.status)+'">'+esc(l.status)+'</span><small>'+clientDate(l.created)+'</small></div>';
+  e.onclick=()=>{$('tabLeads').click();openLead(l.id)};$('clientLeads').append(e);
+ });
+}
+function selectClient(id){selectedClient=id;$('clientNotice').textContent='';$('newClientKey').classList.add('hidden');renderClients()}
+$('tabLeads').onclick=()=>{$('leadsPanel').classList.remove('hidden');$('clientsPanel').classList.add('hidden');$('tabLeads').classList.remove('secondary');$('tabClients').classList.add('secondary')};
+$('tabClients').onclick=()=>{$('leadsPanel').classList.add('hidden');$('clientsPanel').classList.remove('hidden');$('tabClients').classList.remove('secondary');$('tabLeads').classList.add('secondary');renderClients()};
+$('clientSearch').oninput=renderClients;$('clientSort').onchange=renderClients;
+$('refreshClients').onclick=async()=>{try{const d=await api('/api/admin/clients');clients=d.clients||[];renderClients();$('clientNotice').textContent='Список обновлён.'}catch(e){$('clientNotice').textContent=e.message}};
+$('cancelClientEdit').onclick=()=>{const c=clients.find(x=>x.id===selectedClient);if(!c)return;$('clientEdit').elements.name.value=c.name;$('clientEdit').elements.email.value=c.email;$('clientEdit').elements.contact.value=c.contact;$('clientNotice').textContent='Изменения отменены.'};
+$('clientEdit').onsubmit=async e=>{
+ e.preventDefault();const c=clients.find(x=>x.id===selectedClient);if(!c)return;
+ const button=e.target.querySelector('button[type="submit"]');button.disabled=true;$('clientNotice').textContent='Сохранение…';
+ try{const d=Object.fromEntries(new FormData(e.target));await api('/api/admin/client-update',{...d,user_id:selectedClient,csrf});const result=await api('/api/admin/clients');clients=result.clients||[];renderClients();$('clientNotice').textContent='Данные клиента сохранены.'}
+ catch(x){$('clientNotice').textContent=x.message}
+ finally{button.disabled=false}
+};
+$('resetClientKey').onclick=async()=>{
+ const c=clients.find(x=>x.id===selectedClient);if(!c)return;
+ if(!confirm('Выпустить новый ключ для '+c.name+'? Старый ключ перестанет работать, а все его сессии завершатся.'))return;
+ const b=$('resetClientKey');b.disabled=true;$('clientNotice').textContent='Выпуск ключа…';
+ try{const d=await api('/api/admin/client-access-key',{user_id:selectedClient,csrf});$('newClientKeyValue').textContent=d.access_code;$('newClientKey').classList.remove('hidden');$('clientNotice').textContent='Новый ключ создан. Сохраните его и передайте клиенту.';const refreshed=await api('/api/admin/clients');clients=refreshed.clients||[];renderClients();$('newClientKey').classList.remove('hidden');$('newClientKeyValue').textContent=d.access_code}
+ catch(e){$('clientNotice').textContent=e.message}
+ finally{b.disabled=false}
+};
+$('copyClient').onclick=async()=>{
+ const c=clients.find(x=>x.id===selectedClient);if(!c)return;
+ const value=['Клиент: '+c.name,'Email: '+c.email,'Контакт: '+c.contact,'ID: '+c.id].join('\n');
+ try{await navigator.clipboard.writeText(value);$('clientNotice').textContent='Контакты скопированы.'}catch(e){$('clientNotice').textContent='Копирование недоступно в этом браузере.'}
+};
+$('copyClientKey').onclick=async()=>{try{await navigator.clipboard.writeText($('newClientKeyValue').textContent);$('clientNotice').textContent='Ключ скопирован.'}catch(e){$('clientNotice').textContent='Выделите ключ и скопируйте вручную.'}};
 
 function csvCell(value){const raw=String(value??'');const first=raw.trimStart()[0]||'';const safe='=+-@'.includes(first)?"'"+raw:raw;return '"'+safe.replace(/"/g,'""')+'"'}
 function exportCsv(){
