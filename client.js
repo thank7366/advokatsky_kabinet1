@@ -112,15 +112,24 @@ function rememberEmail(email,enabled){
 try{const saved=localStorage.getItem('cabinet_saved_email');if(saved){$('loginEmail').value=saved;$('registerEmail').value=saved}}catch(e){}
 let recoveryTicket='',recoveryEmail='';
 $('forgotAccessKey')?.addEventListener('click',()=>{
- $('auth').classList.add('hidden');
+ // recoveryPanel is inside #auth, so keep its parent visible.
+ $('auth').classList.remove('hidden');
+ $('login').classList.add('hidden');
+ $('register').classList.add('hidden');
+ document.querySelector('.tabs')?.classList.add('hidden');
  $('recoveryPanel').classList.remove('hidden');
  $('recoveryChat').classList.add('hidden');
+ $('recoveryForm').classList.remove('hidden');
  $('recoveryNotice').textContent='';
  $('recoveryForm').elements.email.value=$('loginEmail').value||'';
+ $('recoveryForm').elements.contact.value='';
+ $('recoveryForm').elements.message.value='';
 });
 $('cancelRecovery')?.addEventListener('click',()=>{
  $('recoveryPanel').classList.add('hidden');
+ document.querySelector('.tabs')?.classList.remove('hidden');
  $('auth').classList.remove('hidden');
+ show('login');
 });
 $('recoveryForm')?.addEventListener('submit',async e=>{
  e.preventDefault();
