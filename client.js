@@ -87,6 +87,15 @@ function renderChat(){
   const l=leads.find(x=>x.id===selected);if(!l)return;
   unreadByLead.delete(l.id);renderLeads();
   $('chatTitle').textContent=`Заявка №${l.id} · ${l.topic} · ${l.status}`;$('chat').innerHTML='';
+  if(adminPreview){
+    const controls=document.createElement('div');controls.className='attach-actions';
+    const select=document.createElement('select');select.id='adminLeadStatus';
+    ['Новая','В работе','Ожидает клиента','Завершена'].forEach(value=>{const option=document.createElement('option');option.value=value;option.textContent=value;select.append(option)});
+    select.value=l.status;
+    const save=document.createElement('button');save.type='button';save.className='btn';save.textContent='Изменить статус';
+    save.onclick=async()=>{save.disabled=true;try{await api('/api/admin/status',{lead_id:selected,status:select.value,csrf});$('chatNotice').textContent='Статус заявки обновлён.';await refresh(false)}catch(e){$('chatNotice').textContent=e.message}finally{save.disabled=false}};
+    controls.append(select,save);$('chat').append(controls);
+  }
   const events=history.filter(h=>h.lead_id===selected);const timeline=document.createElement('div');timeline.className='status-timeline';timeline.innerHTML='<b>История статуса</b>'+(events.length?events.map(h=>'<div class="status-event"><span>'+esc(h.old_status||'Создана')+' → '+esc(h.new_status)+'</span><small>'+new Date(h.created*1000).toLocaleString('ru-RU')+'</small></div>').join(''):'<small>Изменений пока нет.</small>');$('chat').append(timeline);
   messages.filter(m=>m.lead_id===selected).forEach(m=>{
     const e=document.createElement('div');e.className='msg '+(m.sender==='admin'?'admin':'');
