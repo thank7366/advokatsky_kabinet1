@@ -49,7 +49,8 @@ def conn():
 with conn() as c:
     c.execute('PRAGMA journal_mode=WAL')
     c.executescript('''CREATE TABLE IF NOT EXISTS users(id INTEGER PRIMARY KEY, name TEXT NOT NULL, contact TEXT NOT NULL, email TEXT NOT NULL UNIQUE, salt BLOB NOT NULL, pw BLOB NOT NULL, created INTEGER NOT NULL);
-    CREATE TABLE IF NOT EXISTS leads(id INTEGER PRIMARY KEY,user_id INTEGER NOT NULL REFERENCES users(id),topic TEXT NOT NULL,message TEXT NOT NULL,status TEXT NOT NULL DEFAULT 'Новая',created INTEGER NOT NULL);
+    CREATE TABLE IF NOT EXISTS leads(id INTEGER PRIMARY KEY,user_id INTEGER NOT NULL REFERENCES users(id),topic TEXT NOT NULL,message TEXT NOT NULL,status TEXT NOT NULL DEFAULT 'Новая',created INTEGER NOT NULL,priority TEXT NOT NULL DEFAULT 'Обычная');
+    CREATE TABLE IF NOT EXISTS lead_notes(id INTEGER PRIMARY KEY,lead_id INTEGER NOT NULL REFERENCES leads(id) ON DELETE CASCADE,admin_label TEXT NOT NULL DEFAULT 'Администратор',body TEXT NOT NULL,created INTEGER NOT NULL);
     CREATE TABLE IF NOT EXISTS status_history(id INTEGER PRIMARY KEY,lead_id INTEGER NOT NULL REFERENCES leads(id) ON DELETE CASCADE,old_status TEXT,new_status TEXT NOT NULL,changed_by TEXT NOT NULL,created INTEGER NOT NULL);
     CREATE TABLE IF NOT EXISTS messages(id INTEGER PRIMARY KEY,lead_id INTEGER NOT NULL REFERENCES leads(id),sender TEXT NOT NULL,body TEXT NOT NULL,created INTEGER NOT NULL,seen INTEGER NOT NULL DEFAULT 0);
     CREATE TABLE IF NOT EXISTS sessions(token TEXT PRIMARY KEY,user_id INTEGER,admin INTEGER NOT NULL DEFAULT 0,csrf TEXT NOT NULL,expires INTEGER NOT NULL);
@@ -68,6 +69,10 @@ with conn() as c:
     CREATE INDEX IF NOT EXISTS idx_rate_limits_updated ON rate_limits(updated);
     CREATE TABLE IF NOT EXISTS site_state(id INTEGER PRIMARY KEY CHECK(id=1),mode TEXT NOT NULL DEFAULT 'open',reason TEXT NOT NULL DEFAULT '',updated INTEGER NOT NULL);
     INSERT OR IGNORE INTO site_state(id,mode,reason,updated) VALUES(1,'open','',0);''')
+    # Additive 2.0 migrations: existing accounts, requests and messages are preserved.
+    lead_columns={row['name'] for row in c.execute('PRAGMA table_info(leads)').fetchall()}
+    if 'priority' not in lead_columns:c.execute("ALTER TABLE leads ADD COLUMN priority TEXT NOT NULL DEFAULT 'Обычная'")
+    c.execute('CREATE INDEX IF NOT EXISTS idx_lead_notes_lead_created ON lead_notes(lead_id,created DESC)')
     # Account moderation fields; safe for existing SQLite databases.
     user_columns={row['name'] for row in c.execute('PRAGMA table_info(users)').fetchall()}
     if 'banned' not in user_columns:c.execute('ALTER TABLE users ADD COLUMN banned INTEGER NOT NULL DEFAULT 0')
@@ -467,11 +472,21 @@ class H(BaseHTTPRequestHandler):
                 rows=c.execute('''SELECT r.id,r.user_id,r.email,r.contact,r.message,r.status,r.created,r.replied,u.name,u.banned,u.archived
                     FROM access_recovery_requests r JOIN users u ON u.id=r.user_id ORDER BY CASE WHEN r.status='Ожидает проверки' THEN 0 ELSE 1 END,r.created DESC LIMIT 100''').fetchall()
             return self.reply(200,{'requests':[dict(x) for x in rows]})
+        if path=='/api/admin/lead-notes':
+            s=self.require(True)
+            if not s:return
+            from urllib.parse import parse_qs
+            lead_id=parse_positive_id(parse_qs(urlparse(self.path).query).get('lead_id',[''])[0])
+            if lead_id is None:return self.reply(400,{'error':'Некорректная заявка.'})
+            with conn() as c:
+                if not c.execute('SELECT id FROM leads WHERE id=?',(lead_id,)).fetchone():return self.reply(404,{'error':'Заявка не найдена.'})
+                rows=c.execute('SELECT id,admin_label,body,created FROM lead_notes WHERE lead_id=? ORDER BY id DESC LIMIT 100',(lead_id,)).fetchall()
+            return self.reply(200,{'notes':[dict(x) for x in rows]})
         if path=='/api/admin/data':
             s=self.require(True)
             if not s:return
             with conn() as c:
-                rows=c.execute('SELECT l.id,l.user_id,l.topic,l.message,l.status,l.created,u.name,u.email,u.contact FROM leads l JOIN users u ON u.id=l.user_id ORDER BY l.id DESC').fetchall()
+                rows=c.execute("SELECT l.id,l.user_id,l.topic,l.message,l.status,l.created,COALESCE(l.priority,'Обычная') AS priority,u.name,u.email,u.contact FROM leads l JOIN users u ON u.id=l.user_id ORDER BY l.id DESC").fetchall()
                 msgs=c.execute('SELECT m.*,a.id AS attachment_id,a.filename AS attachment_name,a.mime AS attachment_mime,a.size AS attachment_size FROM messages m LEFT JOIN attachments a ON a.message_id=m.id ORDER BY m.id').fetchall()
                 history=c.execute('SELECT lead_id,old_status,new_status,changed_by,created FROM status_history ORDER BY id').fetchall()
             return self.reply(200,{'leads':[dict(x) for x in rows],'messages':[dict(x) for x in msgs],'history':[dict(x) for x in history]})
@@ -529,6 +544,49 @@ class H(BaseHTTPRequestHandler):
             if not rate_ok('api:'+ip+':'+path,limit=cap,period=period):return self.reply(429,{'error':'Слишком много запросов. Попробуйте позже.'})
         try:d=self.body()
         except Exception:return self.reply(400,{'error':'Некорректный запрос'})
+        if path=='/api/admin/lead-note':
+            s=self.require(True)
+            if not s:return
+            if not self.check_csrf(s,d):return
+            lead_id=parse_positive_id(d.get('lead_id'))
+            body=clean(d.get('body'),2000)
+            if lead_id is None or len(body)<2:return self.reply(400,{'error':'Заметка должна содержать хотя бы 2 символа.'})
+            now=int(time.time())
+            with conn() as c:
+                if not c.execute('SELECT id FROM leads WHERE id=?',(lead_id,)).fetchone():return self.reply(404,{'error':'Заявка не найдена.'})
+                c.execute('INSERT INTO lead_notes(lead_id,body,created) VALUES(?,?,?)',(lead_id,body,now))
+            record_admin_event('Добавлена внутренняя заметка к заявке #'+str(lead_id),True)
+            return self.reply(200,{'ok':True})
+        if path=='/api/admin/priority':
+            s=self.require(True)
+            if not s:return
+            if not self.check_csrf(s,d):return
+            lead_id=parse_positive_id(d.get('lead_id'))
+            priority=clean(d.get('priority'),20)
+            if lead_id is None or priority not in ('Обычная','Высокая','Срочная'):return self.reply(400,{'error':'Выберите допустимый приоритет заявки.'})
+            with conn() as c:
+                cur=c.execute('UPDATE leads SET priority=? WHERE id=?',(priority,lead_id))
+                if not cur.rowcount:return self.reply(404,{'error':'Заявка не найдена.'})
+            record_admin_event('Приоритет заявки #'+str(lead_id)+': '+priority,True)
+            return self.reply(200,{'ok':True,'priority':priority})
+        if path=='/api/admin/revoke-sessions':
+            s=self.require(True)
+            if not s:return
+            if not self.check_csrf(s,d):return
+            token=''
+            for part in self.headers.get('Cookie','').split(';'):
+                if part.strip().startswith('cabinet_session='):
+                    token=part.strip().split('=',1)[1]
+                    break
+            if not token:return self.reply(400,{'error':'Текущая сессия не найдена. Обновите страницу.'})
+            with conn() as c:
+                cur=c.execute('DELETE FROM sessions WHERE admin=1 AND token<>?',(token,))
+                revoked=cur.rowcount
+            with LOCK:
+                for old_token,session in list(SESSIONS.items()):
+                    if old_token!=token and session.get('admin'):SESSIONS.pop(old_token,None)
+            record_admin_event('Завершены другие сессии администратора: '+str(revoked),True)
+            return self.reply(200,{'ok':True,'revoked':revoked})
         if path=='/api/admin/site-state':
             s=self.require(True)
             if not s:return
