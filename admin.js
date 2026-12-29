@@ -80,7 +80,20 @@ $('login').onsubmit=async e=>{e.preventDefault();try{const d=await api('/api/adm
 $('reply').onsubmit=async e=>{e.preventDefault();const button=e.target.querySelector('button');button.disabled=true;try{const d=Object.fromEntries(new FormData(e.target));await api('/api/admin/reply',{...d,lead_id:selected,csrf});$('notice').textContent='Ответ отправлен клиенту.';e.target.elements.body.value='';await load()}catch(x){$('notice').textContent=x.message}finally{button.disabled=false}};
 $('filterUnread').onclick=()=>{onlyUnread=!onlyUnread;render()};
 $('search').oninput=render;$('statusFilter').onchange=render;
+$('clearFilters').onclick=()=>{$('search').value='';$('statusFilter').value='';onlyUnread=false;render();$('search').focus()};
+$('nextUnread').onclick=()=>{
+ const pending=leads.filter(l=>unreadFor(l.id)>0);
+ if(!pending.length){$('notice').textContent='Непрочитанных сообщений нет.';return}
+ const index=pending.findIndex(l=>l.id===selected);
+ const next=pending[(index+1)%pending.length];
+ $('search').value='';$('statusFilter').value='';onlyUnread=true;render();openLead(next.id);
+};
 $('refresh').onclick=()=>load();
+document.addEventListener('keydown',e=>{
+ if(e.key==='/'&&!e.ctrlKey&&!e.metaKey&&!e.altKey&&!['INPUT','TEXTAREA','SELECT'].includes(document.activeElement?.tagName)){e.preventDefault();$('search').focus()}
+ if(e.key==='Escape'&&document.activeElement===$('search')){$('search').value='';render();$('search').blur()}
+ if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='r'){e.preventDefault();load()}
+});
 $('logout').onclick=async()=>{try{await api('/api/logout',{csrf})}finally{location.reload()}};
 setInterval(()=>{if(document.visibilityState==='visible'&&!$('panel').classList.contains('hidden'))load(true)},15000);
 document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'&&!$('panel').classList.contains('hidden'))load(true)});
@@ -121,6 +134,16 @@ function printSelectedLead(){
  w.document.close();
 }
 $('printLead').onclick=printSelectedLead;
+$('copyLead').onclick=async()=>{
+ const lead=leads.find(item=>item.id===selected);
+ if(!lead){$('statusNotice').textContent='Сначала выберите заявку.';return}
+ const text=['Заявка №'+lead.id,'Клиент: '+lead.name,'Email: '+lead.email,'Контакт: '+lead.contact,'Тема: '+lead.topic,'Статус: '+lead.status,'Дата: '+new Date(lead.created*1000).toLocaleString('ru-RU'),'Обращение:',lead.message].join('\\n');
+ try{
+  if(navigator.clipboard&&window.isSecureContext)await navigator.clipboard.writeText(text);
+  else{const area=document.createElement('textarea');area.value=text;area.style.position='fixed';area.style.opacity='0';document.body.append(area);area.select();const copied=document.execCommand('copy');area.remove();if(!copied)throw Error('Копирование недоступно')}
+  $('statusNotice').textContent='Данные заявки скопированы.';
+ }catch(e){$('statusNotice').textContent='Не удалось скопировать. Проверьте разрешение браузера.'}
+};
 
 $('saveQuickStatus').onclick=async()=>{
  if(!selected)return;
