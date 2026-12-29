@@ -11,6 +11,9 @@ import server
 
 
 class ValidationTests(unittest.TestCase):
+    def test_lead_statuses_are_explicit_and_complete(self):
+        self.assertEqual(server.LEAD_STATUSES, ('Новая', 'В работе', 'Ожидает клиента', 'Завершена'))
+
     def test_clean_trims_and_limits_input(self):
         self.assertEqual(server.clean("  example  ", 5), "examp")
         self.assertEqual(server.clean(None, 5), "")

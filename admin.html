@@ -48,11 +48,11 @@ h1,h2,h3,p{margin-top:0}h1{font:200 27px/1.2 Inter,system-ui,sans-serif;letter-s
 <section class="box">
 <div class="list-head"><h2>Обращения</h2><span id="shownCount" class="sub">0</span></div>
 <div class="filters"><input id="search" class="filter-input" type="search" placeholder="Поиск: имя, email, тема, №"><select id="statusFilter" class="filter-select"><option value="">Все статусы</option><option>Новая</option><option>В работе</option><option>Ожидает клиента</option><option>Завершена</option></select></div>
-<div class="toolbar"><button id="filterUnread" type="button" class="btn secondary">Только непрочитанные</button></div>
+<div class="toolbar"><button id="filterUnread" type="button" class="btn secondary">Только непрочитанные</button><button id="exportCsv" type="button" class="btn secondary">↓ Выгрузить CSV</button></div>
 <div id="leads"></div>
 </section>
 <section class="box">
-<h2 id="title">Выберите заявку</h2><div id="details" class="muted">Откройте обращение слева, чтобы увидеть данные клиента и переписку.</div>
+<h2 id="title">Выберите заявку</h2><div id="details" class="muted">Откройте обращение слева, чтобы увидеть данные клиента и переписку.</div><div id="quickActions" class="toolbar hidden" style="margin-top:12px"><label class="field" style="margin:0;min-width:190px;flex:1"><span>Быстро изменить статус</span><select id="quickStatus" class="filter-select"><option>Новая</option><option>В работе</option><option>Ожидает клиента</option><option>Завершена</option></select></label><button id="saveQuickStatus" type="button" class="btn secondary">Сохранить статус</button><span id="statusNotice" class="sub" aria-live="polite"></span></div>
 <div id="chat"></div>
 <form id="reply" class="hidden reply-box"><label class="field"><span>Ответ клиенту</span><textarea name="body" maxlength="4000" required placeholder="Напишите ответ клиенту…"></textarea></label><label class="field"><span>Статус заявки</span><select name="status"><option>В работе</option><option>Ожидает клиента</option><option>Завершена</option></select></label><button class="btn">Отправить ответ</button><p id="notice" class="sub"></p></form>
 </section>
