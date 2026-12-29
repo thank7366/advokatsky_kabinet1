@@ -3,7 +3,7 @@ const reduce=window.matchMedia?.("(prefers-reduced-motion: reduce)").matches||fa
 const fine=window.matchMedia?.("(hover:hover) and (pointer:fine)").matches||false;
 const weak=(navigator.deviceMemory||8)<=4||(navigator.hardwareConcurrency||8)<=4||navigator.connection?.saveData;
 const css=document.createElement("style");
-css.textContent=\`
+css.textContent=`
 :root{--fx-progress:0%;--fx-ease:cubic-bezier(.22,.7,.2,1);--fx-accent:var(--ice,var(--silver,#b9c2cc))}
 #fx-progress{position:fixed;z-index:9999;top:0;left:0;width:100%;height:2px;transform:scaleX(var(--fx-scale,0));background:var(--fx-accent);pointer-events:none;transform-origin:left;box-shadow:0 0 10px color-mix(in srgb,var(--fx-accent) 35%,transparent)}
 .fx-reveal{opacity:0;transform:translate3d(0,22px,0);transition:opacity .72s var(--fx-ease),transform .72s var(--fx-ease);transition-delay:var(--fx-delay,0ms)}
@@ -23,7 +23,7 @@ css.textContent=\`
 .fx-spotlight{background-image:radial-gradient(300px circle at var(--fx-x,50%) var(--fx-y,50%),color-mix(in srgb,var(--fx-accent) 11%,transparent),transparent 72%),linear-gradient(150deg,#ffffff0e,#ffffff03)}
 .fx-card-tilt{transform-style:preserve-3d;will-change:transform}
 .fx-cursor-glow{position:fixed;z-index:1;left:0;top:0;width:240px;height:240px;border-radius:50%;pointer-events:none;opacity:0;background:radial-gradient(circle,color-mix(in srgb,var(--fx-accent) 10%,transparent),transparent 68%);filter:blur(10px);transform:translate3d(-50%,-50%,0);transition:opacity .25s}
-.fx-preload{position:fixed;inset:0;z-index:10000;background:var(--black,#0a0b0d);pointer-events:none;clip-path:inset(0 0 0 0);transform .75s cubic-bezier(.76,0,.24,1);transform-origin:top}
+.fx-preload{position:fixed;inset:0;z-index:10000;background:var(--black,#0a0b0d);pointer-events:none;clip-path:inset(0 0 0 0);transition:transform .75s cubic-bezier(.76,0,.24,1);transform-origin:top}
 .fx-preload:before,.fx-preload:after{content:"";position:absolute;left:0;right:0;height:1px;background:var(--fx-accent);opacity:.5}
 .fx-preload:before{top:50%}.fx-preload:after{top:calc(50% + 5px);opacity:.18}
 .fx-preload.fx-done{transform:scaleY(0)}
@@ -43,7 +43,7 @@ css.textContent=\`
 @media(hover:hover) and (pointer:fine) and (prefers-reduced-motion:no-preference){.fx-hover-lift:hover{transform:translateY(-5px);box-shadow:0 18px 38px #0003}.fx-shine:hover:after{transform:translateX(470%) skewX(-18deg)}.fx-link-line:hover{background-size:100% 1px}.fx-card-tilt:hover{border-color:color-mix(in srgb,var(--fx-accent) 60%,transparent)}}
 @media(prefers-reduced-motion:reduce){.fx-reveal{opacity:1;transform:none;transition:none}.fx-hero-ready .hero h1,.fx-hero-ready .hero .sub,.fx-hero-ready .hero .rule,.fx-hero-ready .hero .btn{animation:none}.fx-preload,.fx-cursor-glow{display:none}.fx-image{filter:none;transform:none;transition:none}.fx-ring{transition:none;stroke-dashoffset:var(--fx-ring,0)}.fx-hover-lift,.fx-link-line,.fx-shine:after,.fx-field-error{animation:none;transition:none}}
 @media(max-width:700px){.fx-card-tilt{transform:none!important}}
-\`;
+`;
 css.textContent+=`
 /* Stronger, clearly visible motion pass; visual styling remains unchanged. */
 .fx-reveal{transform:translate3d(0,34px,0) scale(.985);transition:opacity .9s cubic-bezier(.16,1,.3,1),transform .9s cubic-bezier(.16,1,.3,1);will-change:opacity,transform}
