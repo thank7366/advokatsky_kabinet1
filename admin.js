@@ -149,6 +149,7 @@ document.addEventListener('keydown',e=>{
  if(e.key==='Escape'&&document.activeElement===$('search')){$('search').value='';render();$('search').blur()}
  if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='r'){e.preventDefault();load()}
 });
+$('secretCenterOpenHeader').onclick=()=>{if(!$('panel').classList.contains('hidden'))window.dispatchEvent(new Event('secret-center-open'))};
 $('logout').onclick=async()=>{try{await api('/api/logout',{csrf})}finally{location.reload()}};
 setInterval(()=>{if(document.visibilityState==='visible'&&!$('panel').classList.contains('hidden'))load(true)},15000);
 document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'&&!$('panel').classList.contains('hidden'))load(true)});
