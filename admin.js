@@ -137,7 +137,7 @@ $('printLead').onclick=printSelectedLead;
 $('copyLead').onclick=async()=>{
  const lead=leads.find(item=>item.id===selected);
  if(!lead){$('statusNotice').textContent='Сначала выберите заявку.';return}
- const text=['Заявка №'+lead.id,'Клиент: '+lead.name,'Email: '+lead.email,'Контакт: '+lead.contact,'Тема: '+lead.topic,'Статус: '+lead.status,'Дата: '+new Date(lead.created*1000).toLocaleString('ru-RU'),'Обращение:',lead.message].join('\\n');
+ const text=['Заявка №'+lead.id,'Клиент: '+lead.name,'Email: '+lead.email,'Контакт: '+lead.contact,'Тема: '+lead.topic,'Статус: '+lead.status,'Дата: '+new Date(lead.created*1000).toLocaleString('ru-RU'),'Обращение:',lead.message].join('\n');
  try{
   if(navigator.clipboard&&window.isSecureContext)await navigator.clipboard.writeText(text);
   else{const area=document.createElement('textarea');area.value=text;area.style.position='fixed';area.style.opacity='0';document.body.append(area);area.select();const copied=document.execCommand('copy');area.remove();if(!copied)throw Error('Копирование недоступно')}
