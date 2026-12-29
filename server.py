@@ -57,6 +57,8 @@ with conn() as c:
     CREATE TABLE IF NOT EXISTS attachments(id TEXT PRIMARY KEY,message_id INTEGER NOT NULL REFERENCES messages(id) ON DELETE CASCADE,filename TEXT NOT NULL,mime TEXT NOT NULL,path TEXT NOT NULL,size INTEGER NOT NULL);
     CREATE TABLE IF NOT EXISTS rate_limits(key TEXT PRIMARY KEY,hits TEXT NOT NULL,updated INTEGER NOT NULL);
     CREATE TABLE IF NOT EXISTS admin_events(id INTEGER PRIMARY KEY, event TEXT NOT NULL, success INTEGER NOT NULL, created INTEGER NOT NULL);
+    CREATE TABLE IF NOT EXISTS admin_tasks(id INTEGER PRIMARY KEY,title TEXT NOT NULL,details TEXT NOT NULL DEFAULT '',due_at INTEGER,status TEXT NOT NULL DEFAULT 'Открыта',priority TEXT NOT NULL DEFAULT 'Обычная',lead_id INTEGER REFERENCES leads(id) ON DELETE SET NULL,created INTEGER NOT NULL,updated INTEGER NOT NULL);
+    CREATE INDEX IF NOT EXISTS idx_admin_tasks_due ON admin_tasks(status,due_at);
     CREATE TABLE IF NOT EXISTS client_notes(id INTEGER PRIMARY KEY,user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,admin_label TEXT NOT NULL,body TEXT NOT NULL,created INTEGER NOT NULL);
     CREATE TABLE IF NOT EXISTS access_recovery_requests(id INTEGER PRIMARY KEY,user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,email TEXT NOT NULL,contact TEXT NOT NULL,ticket_hash TEXT NOT NULL UNIQUE,message TEXT NOT NULL DEFAULT '',reply TEXT NOT NULL DEFAULT '',status TEXT NOT NULL DEFAULT 'Ожидает проверки',created INTEGER NOT NULL,replied INTEGER);
     CREATE INDEX IF NOT EXISTS idx_access_recovery_status ON access_recovery_requests(status,created DESC);
@@ -352,12 +354,12 @@ class H(BaseHTTPRequestHandler):
         state=current_site_state()
         admin_session=self.session()
         is_admin=bool(admin_session and admin_session.get('admin'))
-        admin_public_paths={'/admin','/admin.html','/admin.js','/ui-effects.js','/api/me'}
+        admin_public_paths={'/admin','/admin.html','/admin.js','/admin5','/admin5.html','/admin5.js','/ui-effects.js','/api/me'}
         if state['mode']!='open' and not is_admin and path not in admin_public_paths:
             if path.startswith('/api/'):
                 return self.reply(503,{'error':'Сайт временно недоступен. Причина: '+(state.get('reason') or 'доступ ограничен администрацией.')})
             return self.reply(503,maintenance_page(state),'text/html; charset=utf-8')
-        files={'/':'index.html','/account':'account.html','/admin':'admin.html','/account.html':'account.html','/admin.html':'admin.html','/client.js':'client.js','/admin.js':'admin.js','/ui-effects.js':'ui-effects.js'}
+        files={'/':'index.html','/account':'account.html','/admin':'admin.html','/admin5':'admin5.html','/admin5.html':'admin5.html','/admin5.js':'admin5.js','/account.html':'account.html','/admin.html':'admin.html','/client.js':'client.js','/admin.js':'admin.js','/ui-effects.js':'ui-effects.js'}
         if path in files:
             f=ROOT/files[path]
             return self.reply(200,f.read_bytes(),'text/html; charset=utf-8' if f.suffix=='.html' else 'text/javascript; charset=utf-8')
@@ -453,6 +455,18 @@ class H(BaseHTTPRequestHandler):
             backups=sorted(BACKUPS.glob('cabinet-*.zip'),key=lambda p:p.stat().st_mtime,reverse=True)
             latest=backups[0] if backups else None
             return self.reply(200,{'events':[dict(x) for x in events],'backup':{'available':bool(latest),'created':int(latest.stat().st_mtime) if latest else None,'count':len(backups)}})
+        if path=='/api/admin/tasks':
+            s=self.require(True)
+            if not s:return
+            with conn() as c:
+                rows=c.execute('''SELECT t.id,t.title,t.details,t.due_at,t.status,t.priority,t.lead_id,t.created,t.updated,l.topic,u.name AS client_name FROM admin_tasks t LEFT JOIN leads l ON l.id=t.lead_id LEFT JOIN users u ON u.id=l.user_id ORDER BY CASE WHEN t.status='Завершена' THEN 1 ELSE 0 END,CASE WHEN t.due_at IS NULL THEN 1 ELSE 0 END,t.due_at,t.id DESC LIMIT 500''').fetchall()
+            return self.reply(200,{'tasks':[dict(x) for x in rows]})
+        if path=='/api/admin/documents':
+            s=self.require(True)
+            if not s:return
+            with conn() as c:
+                rows=c.execute('''SELECT a.id,a.filename,a.mime,a.size,m.created,l.id AS lead_id,l.topic,u.name AS client_name FROM attachments a JOIN messages m ON m.id=a.message_id JOIN leads l ON l.id=m.lead_id JOIN users u ON u.id=l.user_id ORDER BY m.created DESC LIMIT 500''').fetchall()
+            return self.reply(200,{'documents':[dict(x) for x in rows]})
         if path=='/api/access-recovery-status':
             from urllib.parse import parse_qs
             params=parse_qs(urlparse(self.path).query)
@@ -544,6 +558,46 @@ class H(BaseHTTPRequestHandler):
             if not rate_ok('api:'+ip+':'+path,limit=cap,period=period):return self.reply(429,{'error':'Слишком много запросов. Попробуйте позже.'})
         try:d=self.body()
         except Exception:return self.reply(400,{'error':'Некорректный запрос'})
+        if path=='/api/admin/task':
+            s=self.require(True)
+            if not s:return
+            if not self.check_csrf(s,d):return
+            action=clean(d.get('action'),'20')
+            if action=='delete':
+                task_id=parse_positive_id(d.get('task_id'))
+                if task_id is None:return self.reply(400,{'error':'Некорректная задача.'})
+                with conn() as c:
+                    if not c.execute('SELECT id FROM admin_tasks WHERE id=?',(task_id,)).fetchone():return self.reply(404,{'error':'Задача не найдена.'})
+                    c.execute('DELETE FROM admin_tasks WHERE id=?',(task_id,))
+                record_admin_event('Удалена задача #'+str(task_id),True)
+                return self.reply(200,{'ok':True})
+            title=clean(d.get('title'),120);details=clean(d.get('details'),2000)
+            if len(title)<3:return self.reply(400,{'error':'Название задачи должно содержать минимум 3 символа.'})
+            due_at=d.get('due_at')
+            if due_at in ('',None):due_at=None
+            else:
+                try:due_at=int(due_at)
+                except (TypeError,ValueError,OverflowError):return self.reply(400,{'error':'Некорректный срок задачи.'})
+                if due_at<0 or due_at>4102444800:return self.reply(400,{'error':'Некорректный срок задачи.'})
+            status=clean(d.get('status') or 'Открыта',30)
+            priority=clean(d.get('priority') or 'Обычная',20)
+            if status not in ('Открыта','В работе','Завершена'):return self.reply(400,{'error':'Недопустимый статус задачи.'})
+            if priority not in ('Обычная','Высокая','Срочная'):return self.reply(400,{'error':'Недопустимый приоритет задачи.'})
+            lead_id=parse_positive_id(d.get('lead_id')) if d.get('lead_id') not in (None,'',0,'0') else None
+            now=int(time.time())
+            with conn() as c:
+                if lead_id and not c.execute('SELECT id FROM leads WHERE id=?',(lead_id,)).fetchone():return self.reply(404,{'error':'Связанная заявка не найдена.'})
+                if action=='create':
+                    c.execute('INSERT INTO admin_tasks(title,details,due_at,status,priority,lead_id,created,updated) VALUES(?,?,?,?,?,?,?,?)',(title,details,due_at,status,priority,lead_id,now,now))
+                    task_id=c.execute('SELECT last_insert_rowid()').fetchone()[0]
+                elif action=='update':
+                    task_id=parse_positive_id(d.get('task_id'))
+                    if task_id is None:return self.reply(400,{'error':'Некорректная задача.'})
+                    if not c.execute('SELECT id FROM admin_tasks WHERE id=?',(task_id,)).fetchone():return self.reply(404,{'error':'Задача не найдена.'})
+                    c.execute('UPDATE admin_tasks SET title=?,details=?,due_at=?,status=?,priority=?,lead_id=?,updated=? WHERE id=?',(title,details,due_at,status,priority,lead_id,now,task_id))
+                else:return self.reply(400,{'error':'Неизвестное действие.'})
+            record_admin_event(('Создана' if action=='create' else 'Обновлена')+' задача #'+str(task_id),True)
+            return self.reply(200,{'ok':True,'task_id':task_id})
         if path=='/api/admin/lead-note':
             s=self.require(True)
             if not s:return
