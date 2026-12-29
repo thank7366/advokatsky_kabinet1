@@ -58,7 +58,7 @@ with conn() as c:
     CREATE TABLE IF NOT EXISTS rate_limits(key TEXT PRIMARY KEY,hits TEXT NOT NULL,updated INTEGER NOT NULL);
     CREATE TABLE IF NOT EXISTS admin_events(id INTEGER PRIMARY KEY, event TEXT NOT NULL, success INTEGER NOT NULL, created INTEGER NOT NULL);
     CREATE TABLE IF NOT EXISTS admin_tasks(id INTEGER PRIMARY KEY,title TEXT NOT NULL,details TEXT NOT NULL DEFAULT '',due_at INTEGER,status TEXT NOT NULL DEFAULT 'Открыта',priority TEXT NOT NULL DEFAULT 'Обычная',lead_id INTEGER REFERENCES leads(id) ON DELETE SET NULL,created INTEGER NOT NULL,updated INTEGER NOT NULL);
-    CREATE INDEX IF NOT EXISTS idx_admin_tasks_due ON admin_tasks(status,due_at);
+    CREATE INDEX IF NOT EXISTS idx_admin_tasks_due ON admin_tasks(status,due_at);\n    CREATE TABLE IF NOT EXISTS client_finances(id INTEGER PRIMARY KEY,user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,lead_id INTEGER REFERENCES leads(id) ON DELETE SET NULL,kind TEXT NOT NULL CHECK(kind IN ('income','expense')),amount_cents INTEGER NOT NULL CHECK(amount_cents>0),description TEXT NOT NULL DEFAULT '',occurred_at INTEGER NOT NULL,created INTEGER NOT NULL);\n    CREATE INDEX IF NOT EXISTS idx_client_finances_date ON client_finances(occurred_at DESC,id DESC);\n    CREATE INDEX IF NOT EXISTS idx_client_finances_user ON client_finances(user_id,occurred_at DESC);
     CREATE TABLE IF NOT EXISTS client_notes(id INTEGER PRIMARY KEY,user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,admin_label TEXT NOT NULL,body TEXT NOT NULL,created INTEGER NOT NULL);
     CREATE TABLE IF NOT EXISTS access_recovery_requests(id INTEGER PRIMARY KEY,user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,email TEXT NOT NULL,contact TEXT NOT NULL,ticket_hash TEXT NOT NULL UNIQUE,message TEXT NOT NULL DEFAULT '',reply TEXT NOT NULL DEFAULT '',status TEXT NOT NULL DEFAULT 'Ожидает проверки',created INTEGER NOT NULL,replied INTEGER);
     CREATE INDEX IF NOT EXISTS idx_access_recovery_status ON access_recovery_requests(status,created DESC);
@@ -455,6 +455,13 @@ class H(BaseHTTPRequestHandler):
             backups=sorted(BACKUPS.glob('cabinet-*.zip'),key=lambda p:p.stat().st_mtime,reverse=True)
             latest=backups[0] if backups else None
             return self.reply(200,{'events':[dict(x) for x in events],'backup':{'available':bool(latest),'created':int(latest.stat().st_mtime) if latest else None,'count':len(backups)}})
+        if path=='/api/admin/finance':
+            s=self.require(True)
+            if not s:return
+            with conn() as c:
+                rows=c.execute('''SELECT f.id,f.user_id,f.lead_id,f.kind,f.amount_cents,f.description,f.occurred_at,f.created,u.name AS client_name,u.email,l.topic FROM client_finances f JOIN users u ON u.id=f.user_id LEFT JOIN leads l ON l.id=f.lead_id ORDER BY f.occurred_at DESC,f.id DESC LIMIT 1000''').fetchall()
+                totals=c.execute("SELECT COALESCE(SUM(CASE WHEN kind='income' THEN amount_cents ELSE 0 END),0) AS income,COALESCE(SUM(CASE WHEN kind='expense' THEN amount_cents ELSE 0 END),0) AS expense FROM client_finances").fetchone()
+            return self.reply(200,{'transactions':[dict(x) for x in rows],'income_cents':totals['income'],'expense_cents':totals['expense'],'balance_cents':totals['income']-totals['expense']})
         if path=='/api/admin/tasks':
             s=self.require(True)
             if not s:return
@@ -558,6 +565,46 @@ class H(BaseHTTPRequestHandler):
             if not rate_ok('api:'+ip+':'+path,limit=cap,period=period):return self.reply(429,{'error':'Слишком много запросов. Попробуйте позже.'})
         try:d=self.body()
         except Exception:return self.reply(400,{'error':'Некорректный запрос'})
+        if path=='/api/admin/finance':
+            s=self.require(True)
+            if not s:return
+            if not self.check_csrf(s,d):return
+            action=clean(d.get('action') or 'create',20)
+            if action=='delete':
+                transaction_id=parse_positive_id(d.get('transaction_id'))
+                if transaction_id is None:return self.reply(400,{'error':'Некорректная операция.'})
+                with conn() as c:
+                    cur=c.execute('DELETE FROM client_finances WHERE id=?',(transaction_id,))
+                    if not cur.rowcount:return self.reply(404,{'error':'Операция не найдена.'})
+                record_admin_event('Удалена финансовая запись #'+str(transaction_id),True)
+                return self.reply(200,{'ok':True})
+            user_id=parse_positive_id(d.get('user_id'))
+            lead_id=parse_positive_id(d.get('lead_id')) if d.get('lead_id') not in (None,'',0,'0') else None
+            kind=clean(d.get('kind'),12)
+            description=clean(d.get('description'),250)
+            try:amount_cents=int(d.get('amount_cents',0))
+            except (TypeError,ValueError,OverflowError):return self.reply(400,{'error':'Укажите корректную сумму.'})
+            occurred_at=d.get('occurred_at')
+            if occurred_at in (None,''):occurred_at=int(time.time())
+            else:
+                try:occurred_at=int(occurred_at)
+                except (TypeError,ValueError,OverflowError):return self.reply(400,{'error':'Некорректная дата операции.'})
+            if user_id is None or kind not in ('income','expense') or amount_cents<=0 or amount_cents>1000000000000 or occurred_at<0 or occurred_at>4102444800:
+                return self.reply(400,{'error':'Проверьте клиента, тип операции, сумму и дату.'})
+            with conn() as c:
+                if not c.execute('SELECT id FROM users WHERE id=?',(user_id,)).fetchone():return self.reply(404,{'error':'Клиент не найден.'})
+                if lead_id and not c.execute('SELECT id FROM leads WHERE id=? AND user_id=?',(lead_id,user_id)).fetchone():return self.reply(400,{'error':'Выбранная заявка не принадлежит этому клиенту.'})
+                if action=='create':
+                    c.execute('INSERT INTO client_finances(user_id,lead_id,kind,amount_cents,description,occurred_at,created) VALUES(?,?,?,?,?,?,?)',(user_id,lead_id,kind,amount_cents,description,occurred_at,int(time.time())))
+                    transaction_id=c.execute('SELECT last_insert_rowid()').fetchone()[0]
+                elif action=='update':
+                    transaction_id=parse_positive_id(d.get('transaction_id'))
+                    if transaction_id is None:return self.reply(400,{'error':'Некорректная операция.'})
+                    cur=c.execute('UPDATE client_finances SET user_id=?,lead_id=?,kind=?,amount_cents=?,description=?,occurred_at=? WHERE id=?',(user_id,lead_id,kind,amount_cents,description,occurred_at,transaction_id))
+                    if not cur.rowcount:return self.reply(404,{'error':'Операция не найдена.'})
+                else:return self.reply(400,{'error':'Неизвестное действие.'})
+            record_admin_event(('Создана' if action=='create' else 'Изменена')+' финансовая запись #'+str(transaction_id),True)
+            return self.reply(200,{'ok':True,'transaction_id':transaction_id})
         if path=='/api/admin/task':
             s=self.require(True)
             if not s:return
