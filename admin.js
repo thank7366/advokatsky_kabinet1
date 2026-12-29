@@ -121,7 +121,7 @@ function renderClients(){
  if(!rows.length){$('clientList').innerHTML='<div class="empty">Клиенты не найдены.</div>';return}
  rows.forEach(c=>{
   const e=document.createElement('button');e.type='button';e.className='item'+(selectedClient===c.id?' active':'');e.style.cssText='display:block;width:100%;text-align:left;color:inherit;background:transparent;font:inherit';
-  e.innerHTML='<div class="item-head"><b>'+esc(c.name)+'</b>'+(c.unread_count?'<span class="unread-badge">'+c.unread_count+' новых</span>':'')+'</div><div class="item-topic">'+esc(c.email)+'</div><div class="toolbar"><small>№'+c.id+' · '+c.lead_count+' заявок · регистрация '+clientDate(c.created)+'</small></div>';
+  e.innerHTML='<div class="item-head"><b>'+esc(c.name)+'</b>'+(c.banned?'<span class="status">ЗАБЛОКИРОВАН</span>':(c.unread_count?'<span class="unread-badge">'+c.unread_count+' новых</span>':''))+'</div><div class="item-topic">'+esc(c.email)+'</div><div class="toolbar"><small>№'+c.id+' · '+c.lead_count+' заявок · регистрация '+clientDate(c.created)+'</small></div>';
   e.onclick=()=>selectClient(c.id);$('clientList').append(e);
  });
  const c=clients.find(x=>x.id===selectedClient);
@@ -129,6 +129,11 @@ function renderClients(){
  $('clientEmpty').classList.add('hidden');$('clientDetails').classList.remove('hidden');
  $('clientTitle').textContent='Клиент: '+c.name+' · №'+c.id;
  $('clientMeta').innerHTML='<div class="detail"><span>EMAIL</span><b>'+esc(c.email)+'</b></div><div class="detail"><span>КОНТАКТ</span><b>'+esc(c.contact)+'</b></div><div class="detail"><span>РЕГИСТРАЦИЯ</span><b>'+clientDate(c.created)+'</b></div><div class="detail"><span>ПОСЛЕДНЯЯ ЗАЯВКА</span><b>'+clientDate(c.last_lead)+'</b></div><div class="detail"><span>ЗАЯВОК</span><b>'+c.lead_count+'</b></div><div class="detail"><span>НЕПРОЧИТАННЫХ СООБЩЕНИЙ</span><b>'+c.unread_count+'</b></div>';
+ $('clientTitle').textContent='Клиент: '+c.name+' · №'+c.id+(c.banned?' · ЗАБЛОКИРОВАН':'');
+ $('toggleClientBan').textContent=c.banned?'Разблокировать клиента':'Заблокировать клиента';
+ $('toggleClientBan').classList.toggle('danger',!c.banned);
+ if(c.banned){const note=document.createElement('div');note.className='detail';note.innerHTML='<span>СТАТУС ДОСТУПА</span><b>Заблокирован · '+esc(c.ban_reason||'Причина не указана')+'</b>';$('clientMeta').append(note)}
+
  const f=$('clientEdit');f.elements.name.value=c.name;f.elements.email.value=c.email;f.elements.contact.value=c.contact;
  $('clientPreview').href='/account?admin_preview=1&user_id='+encodeURIComponent(c.id);
  $('clientLeads').innerHTML='';
@@ -164,6 +169,19 @@ $('clientEdit').onsubmit=async e=>{
  const button=e.target.querySelector('button[type="submit"]');button.disabled=true;$('clientNotice').textContent='Сохранение…';
  try{const d=Object.fromEntries(new FormData(e.target));await api('/api/admin/client-update',{...d,user_id:selectedClient,csrf});const result=await api('/api/admin/clients');clients=result.clients||[];renderClients();$('clientNotice').textContent='Данные клиента сохранены.'}
  catch(x){$('clientNotice').textContent=x.message}
+ finally{button.disabled=false}
+};
+$('toggleClientBan').onclick=async()=>{
+ const c=clients.find(x=>x.id===selectedClient);if(!c)return;
+ const banning=!c.banned;
+ let reason='';
+ if(banning){reason=prompt('Укажите причину блокировки клиента:', 'Нарушение правил использования кабинета')||'';if(!reason.trim()){$('clientNotice').textContent='Блокировка отменена: укажите причину.';return}}
+ const button=$('toggleClientBan');button.disabled=true;$('clientNotice').textContent=banning?'Блокировка клиента…':'Разблокировка клиента…';
+ try{
+  await api('/api/admin/client-status',{user_id:selectedClient,banned:banning,reason,csrf});
+  const refreshed=await api('/api/admin/clients');clients=refreshed.clients||[];renderClients();
+  $('clientNotice').textContent=banning?'Клиент заблокирован. Его активные сессии завершены.':'Клиент разблокирован. Он снова может войти.';
+ }catch(e){$('clientNotice').textContent=e.message}
  finally{button.disabled=false}
 };
 $('resetClientKey').onclick=async()=>{
