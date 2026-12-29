@@ -104,6 +104,9 @@ h1,h2,h3,p{margin-top:0}h1{font:200 27px/1.2 Inter,system-ui,sans-serif;letter-s
 <p class="sub">При выпуске нового ключа старые клиентские сессии будут завершены. Передайте новый ключ клиенту по проверенному каналу.</p>
 </div>
 <div class="box"><h3>Обращения клиента</h3><div id="clientLeads"></div></div>
+<div class="box"><h3>Внутренние заметки</h3><p class="sub">Видны только администраторам и не отправляются клиенту.</p>
+<div id="clientNotes"><div class="empty">Загрузка заметок…</div></div>
+<form id="clientNoteForm"><label class="field"><span>Новая заметка</span><textarea name="body" maxlength="2000" required placeholder="Например: договорились связаться после получения документов…"></textarea></label><button class="btn" type="submit">Сохранить заметку</button><p id="clientNoteNotice" class="sub" aria-live="polite"></p></form></div>
 </div></div>
 </section>
 </section></main>
