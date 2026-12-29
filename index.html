@@ -55,6 +55,7 @@ form{display:grid;gap:20px;align-content:start}label{font-size:13px;letter-spaci
 #registerGate .gate-secondary{display:block;text-align:center;padding:12px;border:1px solid var(--line);color:var(--silver);font-size:13px;letter-spacing:.04em}
 #registerGate .gate-secondary:hover{border-color:var(--ice);color:var(--white)}
 @media(prefers-reduced-motion:reduce){#registerGate,#registerGate .gate-card{transition:none}}
+ .faq-list{display:grid;gap:12px;max-width:980px}.faq-list details{border:1px solid var(--line);padding:18px 22px;background:#ffffff04}.faq-list summary{cursor:pointer;color:var(--white);font-size:18px;list-style:none}.faq-list summary::-webkit-details-marker{display:none}.faq-list summary::after{content:"+";float:right;color:var(--ice);font-size:22px}.faq-list details[open] summary::after{content:"−"}.faq-list details p{max-width:760px;margin-top:14px;color:var(--silver)}
 </style><style>
 .scales{display:block}section.weigh{overflow:hidden;isolation:isolate}
 .weigh::before,.hero::after{content:"";position:absolute;inset:-64px;z-index:-1;pointer-events:none;background:linear-gradient(#b8d8ea0a 1px,transparent 1px) 0 0/64px 64px,linear-gradient(90deg,#b8d8ea0a 1px,transparent 1px) 0 0/64px 64px;-webkit-mask:radial-gradient(#000,transparent 70%);mask:radial-gradient(#000,transparent 70%);animation:grid 14s linear infinite}.hero::after{z-index:0}@keyframes grid{to{transform:translate(64px,64px)}}
@@ -77,7 +78,7 @@ html.lite *{backdrop-filter:none!important}html.lite body::after,html.lite .weig
 </head><body>
 <a class="skip-link" href="#mainContent">Перейти к содержимому</a><i id="prog" aria-hidden="true"></i><i id="wipe" aria-hidden="true"></i>
 <header><a class="brand" href="#home">АДВОКАТСКИЙ КАБИНЕТ <small>ЛЕТУНОВСКОГО СТАНИСЛАВА ЭДУАРДОВИЧА</small></a><button id="menu" aria-expanded="false">Меню</button>
-<nav aria-label="Разделы"><a href="#home">Главная</a><a href="#about">О кабинете</a><a href="#areas">Направления</a><a href="#practice">Практика</a><a href="#principles">Принципы</a><a href="#contacts">Контакты</a><a href="/account">Регистрация</a></nav></header>
+<nav aria-label="Разделы"><a href="#home">Главная</a><a href="#about">О кабинете</a><a href="#areas">Направления</a><a href="#practice">Практика</a><a href="#principles">Принципы</a><a href="#faq">Вопросы</a><a href="#contacts">Контакты</a><a href="/account">Регистрация</a></nav></header>
 <main id="mainContent" tabindex="-1">
 <div class="hero" id="home"><div><h1><span><i>Адвокатский</i></span><span><i>кабинет</i></span></h1><div class="rule"></div><p class="sub fade">Правовая защита. Стратегия. Результат.</p><a class="btn fade" href="#contacts">Получить консультацию</a></div>
 <div class="scene" aria-hidden="true"><svg viewBox="0 0 100 100" preserveAspectRatio="xMidYMid slice"><path d="M50 80V34a14 14 0 0 1 28 0v46h-6V34a8 8 0 0 0-16 0v46ZM40 80V44h6v36ZM82 80V26h6v54ZM34 80h62v4H34ZM58 22l8-9 8 9-8 6Z"/></svg></div></div>
@@ -96,6 +97,13 @@ html.lite *{backdrop-filter:none!important}html.lite body::after,html.lite .weig
 <section id="principles"><h2 class="r">Принципы работы</h2><div class="pr r">
 <div><h3>Конфиденциальность</h3><p>Ваши обстоятельства не обсуждаются с посторонними.</p></div><div><h3>Честная оценка</h3><p>Называем риски и не обещаем исход дела.</p></div>
 <div><h3>Ясный план</h3><p>Вы знаете, что происходит и какой шаг следующий.</p></div><div><h3>Определённые условия</h3><p>Объём помощи и вознаграждение закрепляются в соглашении.</p></div></div></section>
+<section id="faq"><h2 class="r">Частые вопросы</h2><div class="faq-list r">
+<details name="faq"><summary>Как проходит первая консультация?</summary><p>Сначала обсуждаем обстоятельства обращения, уточняем цель и изучаем имеющиеся сведения. После этого можно определить возможные варианты действий, необходимые документы и дальнейшие шаги.</p></details>
+<details name="faq"><summary>Какие документы подготовить?</summary><p>Если документы уже есть, подготовьте договоры, переписку, уведомления, судебные акты и другие материалы по ситуации. Если чего-то не хватает, перечень можно уточнить после первичного обсуждения.</p></details>
+<details name="faq"><summary>Можно ли обратиться по вопросам долгов?</summary><p>Да. Можно обсудить вопросы задолженности, взаимодействия с кредиторами, защиты должников и возможные правовые способы урегулирования ситуации.</p></details>
+<details name="faq"><summary>Можно ли узнать, подходит ли мне внесудебное банкротство?</summary><p>Возможность внесудебной процедуры зависит от предусмотренных законом условий и конкретных обстоятельств. Для предварительной оценки потребуется изучить сведения о долгах и исполнительных производствах.</p></details>
+<details name="faq"><summary>Можно ли гарантировать результат дела?</summary><p>Нет. Итог зависит от обстоятельств, доказательств, действий других участников и решения уполномоченных органов или суда. До начала работы обсуждаются перспективы и возможные риски без обещаний гарантированного результата.</p></details>
+</div></section>
 <section id="contacts" class="dark"><div class="two"><div class="r"><h2>Контакты</h2><a class="big" href="tel:+79065877777">+7 (906) 587-77-77</a><a class="big" href="https://t.me/advokat36" target="_blank" rel="noopener">Telegram @advokat36</a><button class="btn" id="copy" type="button" style="margin-top:24px">Скопировать номер</button></div>
 <form id="f" class="r"><h3>Обращение к адвокату</h3><label>Ваше имя<input id="fname" required minlength="2" maxlength="80" autocomplete="name"></label><label>Телефон, почта или Telegram<input id="fcontact" required minlength="5" maxlength="80"></label><label>Тема<input id="ftopic" maxlength="80"></label><label>Кратко о ситуации<textarea id="ftext" required minlength="10" maxlength="1000" rows="3"></textarea></label>
 <label class="check"><input type="checkbox" required>Согласен передать эти данные адвокату для ответа на обращение</label><button class="btn">Отправить в личный кабинет</button>
