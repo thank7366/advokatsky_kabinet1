@@ -321,6 +321,20 @@ class H(BaseHTTPRequestHandler):
             if s['admin']:return self.reply(200,{'authenticated':True,'admin':True,'csrf':s['csrf']})
             with conn() as c:u=c.execute('SELECT id,name,email,contact FROM users WHERE id=?',(s['user_id'],)).fetchone()
             return self.reply(200,{'authenticated':bool(u),'admin':False,'csrf':s['csrf'],'user':dict(u) if u else None})
+        if path=='/api/admin/client-preview':
+            s=self.require(True)
+            if not s:return
+            from urllib.parse import parse_qs
+            try:user_id=int(parse_qs(urlparse(self.path).query).get('user_id',[''])[0])
+            except (TypeError,ValueError):return self.reply(400,{'error':'Некорректный клиент'})
+            if user_id<=0:return self.reply(400,{'error':'Некорректный клиент'})
+            with conn() as c:
+                user=c.execute('SELECT id,name,email,contact FROM users WHERE id=?',(user_id,)).fetchone()
+                if not user:return self.reply(404,{'error':'Клиент не найден'})
+                leads=c.execute('SELECT id,topic,message,status,created FROM leads WHERE user_id=? ORDER BY id DESC',(user_id,)).fetchall()
+                history=c.execute('SELECT h.lead_id,h.old_status,h.new_status,h.changed_by,h.created FROM status_history h JOIN leads l ON l.id=h.lead_id WHERE l.user_id=? ORDER BY h.id',(user_id,)).fetchall()
+                msgs=c.execute('SELECT m.id,m.lead_id,m.sender,m.body,m.created,m.seen,a.id AS attachment_id,a.filename AS attachment_name,a.mime AS attachment_mime,a.size AS attachment_size FROM messages m JOIN leads l ON l.id=m.lead_id LEFT JOIN attachments a ON a.message_id=m.id WHERE l.user_id=? ORDER BY m.id',(user_id,)).fetchall()
+            return self.reply(200,{'user':dict(user),'leads':[dict(x) for x in leads],'messages':[dict(x) for x in msgs],'history':[dict(x) for x in history],'read_only':True})
         if path=='/api/client':
             s=self.require();
             if not s:return
@@ -379,7 +393,7 @@ class H(BaseHTTPRequestHandler):
             s=self.require(True)
             if not s:return
             with conn() as c:
-                rows=c.execute('SELECT l.id,l.topic,l.message,l.status,l.created,u.name,u.email,u.contact FROM leads l JOIN users u ON u.id=l.user_id ORDER BY l.id DESC').fetchall()
+                rows=c.execute('SELECT l.id,l.user_id,l.topic,l.message,l.status,l.created,u.name,u.email,u.contact FROM leads l JOIN users u ON u.id=l.user_id ORDER BY l.id DESC').fetchall()
                 msgs=c.execute('SELECT m.*,a.id AS attachment_id,a.filename AS attachment_name,a.mime AS attachment_mime,a.size AS attachment_size FROM messages m LEFT JOIN attachments a ON a.message_id=m.id ORDER BY m.id').fetchall()
                 history=c.execute('SELECT lead_id,old_status,new_status,changed_by,created FROM status_history ORDER BY id').fetchall()
             return self.reply(200,{'leads':[dict(x) for x in rows],'messages':[dict(x) for x in msgs],'history':[dict(x) for x in history]})
