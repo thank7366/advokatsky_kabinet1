@@ -147,7 +147,36 @@ $('logout').onclick=async()=>{try{await api('/api/logout',{csrf})}finally{locati
 setInterval(()=>{if(document.visibilityState==='visible'&&!$('panel').classList.contains('hidden'))load(true)},15000);
 document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'&&!$('panel').classList.contains('hidden'))load(true)});
 function updateSettings(serverOk,error=''){const s=$('siteStatus');if(!s)return;s.textContent=serverOk?'Доступен':'Нет связи';s.style.color=serverOk?'#9cdbbd':'#ffaaa3';$('sessionStatus').textContent=serverOk?'Активна':'Проверка';$('dataStatus').textContent=lastLoadedAt?lastLoadedAt.toLocaleTimeString('ru-RU'):'Нет данных';$('browserStatus').textContent=navigator.onLine?'В сети':'Офлайн';$('browserStatus').style.color=navigator.onLine?'#9cdbbd':'#ffaaa3';if(serverOk&&$('settingsPanel')&&!$('settingsPanel').classList.contains('hidden'))api('/api/admin/audit').then(d=>{$('backupInfo').textContent=d.backup.available?'Есть · '+d.backup.count+' коп.':'Ожидает первой копии';const e=(d.events||[])[0];$('auditInfo').textContent=e?((e.success?'Успешный':'Неудачный')+' · '+new Date(e.created*1000).toLocaleString('ru-RU')):'Событий пока нет'}).catch(()=>{$('backupInfo').textContent='Нет данных';$('auditInfo').textContent='Нет данных'})}
-$('settingsToggle').onclick=()=>{$('settingsPanel').classList.toggle('hidden');if(!$('settingsPanel').classList.contains('hidden'))updateSettings(true)};
+async function loadSiteState(){
+ try{
+  const state=await api('/api/admin/site-state');
+  const label=state.mode==='open'?'Сайт открыт':(state.mode==='maintenance'?'Технические работы':'Сайт закрыт');
+  $('siteControlStatus').textContent=label;
+  $('siteControlStatus').style.color=state.mode==='open'?'#9cdbbd':'#ffaaa3';
+  $('siteControlReason').value=state.reason||'';
+  $('siteControlNotice').textContent=state.updated?'Последнее изменение: '+new Date(state.updated*1000).toLocaleString('ru-RU'):'Состояние ещё не менялось.';
+ }catch(e){$('siteControlStatus').textContent='Не удалось загрузить';$('siteControlNotice').textContent=e.message}
+}
+async function changeSiteState(mode,defaultReason=''){
+ const reason=mode==='open'?'':($('siteControlReason').value.trim()||defaultReason);
+ if(mode!=='open'&&!reason){$('siteControlNotice').textContent='Укажите причину закрытия сайта.';$('siteControlReason').focus();return}
+ const promptText=mode==='open'?'Открыть сайт для всех клиентов?':(mode==='maintenance'?'Закрыть сайт для клиентов на время технических работ?':'Закрыть сайт для всех клиентов по указанной причине?');
+ if(!confirm(promptText))return;
+ const buttons=[$('siteTechnicalClose'),$('siteOtherClose'),$('siteOpen')];buttons.forEach(button=>button.disabled=true);
+ $('siteControlNotice').textContent='Сохраняем состояние сайта…';
+ try{
+  const state=await api('/api/admin/site-state',{mode,reason,csrf});
+  $('siteControlStatus').textContent=state.mode==='open'?'Сайт открыт':(state.mode==='maintenance'?'Технические работы':'Сайт закрыт');
+  $('siteControlStatus').style.color=state.mode==='open'?'#9cdbbd':'#ffaaa3';
+  $('siteControlReason').value=state.reason||'';
+  $('siteControlNotice').textContent=state.mode==='open'?'Сайт снова доступен клиентам.':'Сайт закрыт для клиентов. Их данные сохранены.';
+ }catch(e){$('siteControlNotice').textContent=e.message}
+ finally{buttons.forEach(button=>button.disabled=false)}
+}
+$('siteTechnicalClose').onclick=()=>changeSiteState('maintenance','Проводятся технические работы. Пожалуйста, зайдите позже.');
+$('siteOtherClose').onclick=()=>changeSiteState('closed','Доступ временно ограничен администрацией.');
+$('siteOpen').onclick=()=>changeSiteState('open');
+$('settingsToggle').onclick=()=>{$('settingsPanel').classList.toggle('hidden');if(!$('settingsPanel').classList.contains('hidden')){updateSettings(true);loadSiteState()}};
 $('settingsClose').onclick=()=>$('settingsPanel').classList.add('hidden');
 addEventListener('online',()=>updateSettings(!!lastLoadedAt));addEventListener('offline',()=>updateSettings(false,'Нет соединения'));
 
