@@ -383,7 +383,7 @@ class H(BaseHTTPRequestHandler):
             if path.startswith('/api/'):
                 return self.reply(503,{'error':'Сайт временно недоступен. Причина: '+(state.get('reason') or 'доступ ограничен администрацией.')})
             return self.reply(503,maintenance_page(state),'text/html; charset=utf-8')
-        files={'/':'index.html','/account':'account.html','/admin':'admin.html','/account.html':'account.html','/admin.html':'admin.html','/client.js':'client.js','/admin.js':'admin.js','/admin-modules.js':'admin-modules.js','/secret-center.js':'secret-center.js','/ui-effects.js':'ui-effects.js'}
+        files={'/':'index.html','/support':'support.html','/account':'account.html','/admin':'admin.html','/account.html':'account.html','/admin.html':'admin.html','/client.js':'client.js','/admin.js':'admin.js','/admin-modules.js':'admin-modules.js','/secret-center.js':'secret-center.js','/ui-effects.js':'ui-effects.js'}
         if path in files:
             f=ROOT/files[path]
             return self.reply(200,f.read_bytes(),'text/html; charset=utf-8' if f.suffix=='.html' else 'text/javascript; charset=utf-8')
