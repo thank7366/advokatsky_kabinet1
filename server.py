@@ -442,6 +442,7 @@ class H(BaseHTTPRequestHandler):
             if not s:return
             with conn() as c:
                 tickets=c.execute("""SELECT t.id,t.user_id,t.topic,t.status,t.created,t.updated,u.name AS client_name,u.email AS client_email,(SELECT COUNT(*) FROM support_messages m WHERE m.ticket_id=t.id AND m.sender='client' AND m.seen=0) AS unread FROM support_tickets t JOIN users u ON u.id=t.user_id ORDER BY CASE t.status WHEN 'Новое' THEN 0 WHEN 'В работе' THEN 1 ELSE 2 END,t.updated DESC LIMIT 200""").fetchall()
+                c.execute("UPDATE support_messages SET seen=1 WHERE sender='client' AND seen=0")
                 messages=c.execute("SELECT id,ticket_id,sender,body,created,seen FROM support_messages ORDER BY id").fetchall()
             return self.reply(200,{'tickets':[dict(x) for x in tickets],'messages':[dict(x) for x in messages]})
         if path=='/api/admin/backup':
