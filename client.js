@@ -212,9 +212,27 @@ $('logout').onclick=async()=>{if(adminPreview){location.href='/admin';return}awa
 const keyButton=document.createElement('button');keyButton.type='button';keyButton.className='btn';keyButton.textContent='Выпустить новый ключ доступа';keyButton.onclick=async()=>{const preview=new URLSearchParams(location.search).get('admin_preview')==='1';if(!confirm(preview?'Выпустить новый ключ этому клиенту? Его прежний ключ и активные сеансы перестанут работать.':'Старый пароль или ключ перестанет работать. Выпустить новый ключ?'))return;keyButton.disabled=true;keyButton.textContent='Создаём ключ…';try{const result=preview?await api('/api/admin/client-access-key',{user_id:Number(new URLSearchParams(location.search).get('user_id')),csrf}):await api('/api/access-key',{csrf});showAccessKey(result.access_code,preview?'Новый ключ клиента выпущен. Предыдущий ключ больше не действует. Передайте этот ключ клиенту безопасным способом.':'Новый ключ выпущен. Старый пароль/ключ больше не действует. Сохраните новый ключ сейчас.')}catch(e){$('authError').textContent=e.message;alert('Не удалось выпустить ключ: '+e.message)}finally{keyButton.disabled=false;keyButton.textContent='Выпустить новый ключ доступа'}};
 $('welcome').after(keyButton);
 (async()=>{try{await enter()}catch(e){if(!$('cabinet').classList.contains('hidden'))$('leadNotice').textContent=e.message;else $('authError').textContent=e.message}})();
-setInterval(()=>{if(document.visibilityState==='visible'&&!$('cabinet').classList.contains('hidden'))refresh().catch(()=>{})},15000);
+setInterval(()=>{if(document.visibilityState==='visible'&&!$('cabinet').classList.contains('hidden')){refresh().catch(()=>{});if(!$('clientSupportPanel')?.classList.contains('hidden'))loadClientSupport().catch(()=>{})}},15000);
 document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'&&!$('cabinet').classList.contains('hidden'))refresh().catch(()=>{})});
 
 // Live search and status filter for the Client Portal 2.0.
 $('clientLeadSearch')?.addEventListener('input',renderLeads);
 $('clientLeadFilter')?.addEventListener('change',renderLeads);
+
+let supportTickets=[],supportMessages=[],supportSelected=0;
+function escSupport(v){return String(v??'').replace(/[&<>"']/g,ch=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]))}
+const supportDate=v=>v?new Date(Number(v)*1000).toLocaleString('ru-RU',{dateStyle:'medium',timeStyle:'short'}):'';
+function renderClientSupport(){
+ const list=$('clientSupportTickets'),chat=$('clientSupportChat');if(!list||!chat)return;
+ list.innerHTML=supportTickets.length?supportTickets.map(t=>'<button type="button" class="lead '+(Number(t.id)===supportSelected?'selected':'')+'" data-support-ticket="'+t.id+'" style="width:100%;text-align:left"><b>#'+t.id+' · '+escSupport(t.topic)+'</b><span class="status">'+escSupport(t.status)+'</span><small>'+supportDate(t.updated)+(Number(t.unread)>0?' · Новых ответов: '+t.unread:'')+'</small></button>').join(''):'<p class="muted">Обращений пока нет. Создайте первое обращение выше.</p>';
+ const ticket=supportTickets.find(t=>Number(t.id)===supportSelected),rows=supportMessages.filter(m=>Number(m.ticket_id)===supportSelected);
+ $('clientSupportTitle').textContent=ticket?'Обращение №'+ticket.id+' · '+ticket.topic:'Переписка с поддержкой';
+ chat.innerHTML=ticket?(rows.length?rows.map(m=>'<div class="msg '+(m.sender==='client'?'mine':'')+'"><b>'+(m.sender==='client'?'Вы':'Администрация')+'</b><p>'+escSupport(m.body)+'</p><small>'+supportDate(m.created)+'</small></div>').join(''):'<p class="muted">Сообщений пока нет.</p>'):'<p class="muted">Выберите обращение слева, чтобы открыть чат.</p>';
+ $('clientSupportReply').classList.toggle('hidden',!ticket);
+}
+async function loadClientSupport(){if(adminPreview)return;try{const d=await api('/api/support');supportTickets=d.tickets||[];supportMessages=d.messages||[];if(!supportSelected&&supportTickets.length)supportSelected=Number(supportTickets[0].id);if(supportSelected&&!supportTickets.some(t=>Number(t.id)===supportSelected))supportSelected=supportTickets.length?Number(supportTickets[0].id):0;renderClientSupport()}catch(e){$('clientSupportTickets').textContent=e.message}}
+$('supportOpen')?.addEventListener('click',()=>{$('clientSupportPanel').scrollIntoView({behavior:'smooth',block:'start'});loadClientSupport()});
+$('supportRefresh')?.addEventListener('click',loadClientSupport);
+$('clientSupportTickets')?.addEventListener('click',e=>{const b=e.target.closest('[data-support-ticket]');if(!b)return;supportSelected=Number(b.dataset.supportTicket);renderClientSupport()});
+$('supportCreateForm')?.addEventListener('submit',async e=>{e.preventDefault();const f=e.target,v=Object.fromEntries(new FormData(f)),b=f.querySelector('button');b.disabled=true;$('supportCreateNotice').textContent='Отправляем обращение…';try{const d=await api('/api/support/tickets',{topic:v.topic,body:v.body,csrf});f.reset();supportSelected=Number(d.ticket_id);$('supportCreateNotice').textContent='Обращение создано. Администрация увидит его в панели поддержки.';await loadClientSupport()}catch(x){$('supportCreateNotice').textContent=x.message}finally{b.disabled=false}});
+$('clientSupportReply')?.addEventListener('submit',async e=>{e.preventDefault();if(!supportSelected)return;const f=e.target,v=Object.fromEntries(new FormData(f)),b=f.querySelector('button');b.disabled=true;try{await api('/api/support/message',{ticket_id:supportSelected,body:v.body,csrf});f.reset();$('clientSupportNotice').textContent='Сообщение отправлено.';await loadClientSupport()}catch(x){$('clientSupportNotice').textContent=x.message}finally{b.disabled=false}});
