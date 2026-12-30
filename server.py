@@ -458,7 +458,7 @@ class H(BaseHTTPRequestHandler):
             if not s:return
             with conn() as c:
                 linked=c.execute("""SELECT t.id,t.user_id,t.topic,t.status,t.created,t.updated,u.name AS client_name,u.email AS client_email,(SELECT COUNT(*) FROM support_messages m WHERE m.ticket_id=t.id AND m.sender='client' AND m.seen=0) AS unread,0 AS guest FROM support_tickets t JOIN users u ON u.id=t.user_id""").fetchall()
-                guests=c.execute("""SELECT t.id,COALESCE(u.id,0) AS user_id,t.topic,t.status,t.created,t.updated,t.name AS client_name,t.email AS client_email,(SELECT COUNT(*) FROM guest_support_messages m WHERE m.ticket_id=t.id AND m.sender='client' AND m.seen=0) AS unread,1 AS guest FROM guest_support_tickets t LEFT JOIN users u ON lower(u.email)=lower(t.email)""").fetchall()
+                guests=c.execute("""SELECT t.id,COALESCE(u.id,0) AS user_id,t.topic,t.status,t.created,t.updated,t.name AS client_name,t.email AS client_email,t.contact AS contact,(SELECT COUNT(*) FROM guest_support_messages m WHERE m.ticket_id=t.id AND m.sender='client' AND m.seen=0) AS unread,1 AS guest FROM guest_support_tickets t LEFT JOIN users u ON lower(u.email)=lower(t.email)""").fetchall()
                 c.execute("UPDATE support_messages SET seen=1 WHERE sender='client' AND seen=0")
                 c.execute("UPDATE guest_support_messages SET seen=1 WHERE sender='client' AND seen=0")
                 messages1=c.execute("SELECT id,ticket_id,sender,body,created,seen,0 AS guest FROM support_messages ORDER BY id").fetchall()
