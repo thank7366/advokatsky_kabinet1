@@ -76,11 +76,21 @@ async function refresh(detect=true){
   renderLeads();if(selected)renderChat();
 }
 function renderLeads(){
+  const unread=messages.filter(m=>m.sender==='admin'&&!m.seen).length;
+  $('clientStatAll').textContent=leads.length;
+  $('clientStatWork').textContent=leads.filter(l=>l.status==='В работе'||l.status==='Ожидает клиента').length;
+  $('clientStatDone').textContent=leads.filter(l=>l.status==='Завершена').length;
+  $('clientStatUnread').textContent=unread;
+  const search=($('clientLeadSearch')?.value||'').trim().toLocaleLowerCase('ru');
+  const status=$('clientLeadFilter')?.value||'';
+  const visible=leads.filter(l=>(!status||l.status===status)&&(!search||(''+l.id+' '+l.topic+' '+l.message+' '+l.status).toLocaleLowerCase('ru').includes(search)));
   $('leadList').innerHTML='';
-  if(!leads.length){$('leadList').textContent='Заявок пока нет.';return}
-  leads.forEach(l=>{
+  if(!leads.length){$('leadList').innerHTML='<div class="portal-empty">Заявок пока нет. Создайте первое обращение через форму выше.</div>';return}
+  if(!visible.length){$('leadList').innerHTML='<div class="portal-empty">По выбранным условиям заявки не найдены.</div>';return}
+  visible.forEach(l=>{
     const el=document.createElement('div');el.className='lead'+(selected===l.id?' active':'');
-    el.innerHTML=`<b>Заявка №${l.id}</b>${unreadByLead.has(l.id)?' <span class="unreadMark">Новый ответ</span>':''}<br>${esc(l.topic)}<br><small>${esc(l.status)}</small>`;
+    const count=messages.filter(m=>m.lead_id===l.id&&m.sender==='admin'&&!m.seen).length;
+    el.innerHTML=`<b>Заявка №${l.id}</b>${count?' <span class="unreadMark">Новый ответ</span>':''}<br>${esc(l.topic)}<br><small>${esc(l.status)} · ${new Date(l.created*1000).toLocaleDateString('ru-RU')}</small>`;
     el.onclick=()=>{selected=l.id;unreadByLead.delete(l.id);renderLeads();renderChat()};
     $('leadList').append(el);
   });
@@ -204,3 +214,7 @@ $('welcome').after(keyButton);
 (async()=>{try{await enter()}catch(e){if(!$('cabinet').classList.contains('hidden'))$('leadNotice').textContent=e.message;else $('authError').textContent=e.message}})();
 setInterval(()=>{if(document.visibilityState==='visible'&&!$('cabinet').classList.contains('hidden'))refresh().catch(()=>{})},15000);
 document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'&&!$('cabinet').classList.contains('hidden'))refresh().catch(()=>{})});
+
+// Live search and status filter for the Client Portal 2.0.
+$('clientLeadSearch')?.addEventListener('input',renderLeads);
+$('clientLeadFilter')?.addEventListener('change',renderLeads);
