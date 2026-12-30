@@ -65,6 +65,10 @@ with conn() as c:
     CREATE TABLE IF NOT EXISTS access_recovery_requests(id INTEGER PRIMARY KEY,user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,email TEXT NOT NULL,contact TEXT NOT NULL,ticket_hash TEXT NOT NULL UNIQUE,message TEXT NOT NULL DEFAULT '',reply TEXT NOT NULL DEFAULT '',status TEXT NOT NULL DEFAULT 'Ожидает проверки',created INTEGER NOT NULL,replied INTEGER);
     CREATE TABLE IF NOT EXISTS support_tickets(id INTEGER PRIMARY KEY,user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,topic TEXT NOT NULL,status TEXT NOT NULL DEFAULT 'Новое',created INTEGER NOT NULL,updated INTEGER NOT NULL);
     CREATE TABLE IF NOT EXISTS support_messages(id INTEGER PRIMARY KEY,ticket_id INTEGER NOT NULL REFERENCES support_tickets(id) ON DELETE CASCADE,sender TEXT NOT NULL CHECK(sender IN ('client','admin')),body TEXT NOT NULL,created INTEGER NOT NULL,seen INTEGER NOT NULL DEFAULT 0);
+    CREATE TABLE IF NOT EXISTS guest_support_tickets(id INTEGER PRIMARY KEY,name TEXT NOT NULL,email TEXT NOT NULL,contact TEXT NOT NULL,topic TEXT NOT NULL,status TEXT NOT NULL DEFAULT 'Новое',access_hash TEXT NOT NULL UNIQUE,created INTEGER NOT NULL,updated INTEGER NOT NULL);
+    CREATE TABLE IF NOT EXISTS guest_support_messages(id INTEGER PRIMARY KEY,ticket_id INTEGER NOT NULL REFERENCES guest_support_tickets(id) ON DELETE CASCADE,sender TEXT NOT NULL CHECK(sender IN ('client','admin')),body TEXT NOT NULL,created INTEGER NOT NULL,seen INTEGER NOT NULL DEFAULT 0);
+    CREATE INDEX IF NOT EXISTS idx_guest_support_email ON guest_support_tickets(email,created DESC);
+    CREATE INDEX IF NOT EXISTS idx_guest_support_messages_ticket ON guest_support_messages(ticket_id,id);
     CREATE INDEX IF NOT EXISTS idx_access_recovery_status ON access_recovery_requests(status,created DESC);
     CREATE INDEX IF NOT EXISTS idx_support_tickets_user ON support_tickets(user_id,updated DESC);
     CREATE INDEX IF NOT EXISTS idx_support_messages_ticket ON support_messages(ticket_id,id);
@@ -429,6 +433,18 @@ class H(BaseHTTPRequestHandler):
                 history=c.execute('SELECT h.lead_id,h.old_status,h.new_status,h.changed_by,h.created FROM status_history h JOIN leads l ON l.id=h.lead_id WHERE l.user_id=? ORDER BY h.id',(s['user_id'],)).fetchall()
                 msgs=c.execute('SELECT m.id,m.lead_id,m.sender,m.body,m.created,m.seen,a.id AS attachment_id,a.filename AS attachment_name,a.mime AS attachment_mime,a.size AS attachment_size FROM messages m JOIN leads l ON l.id=m.lead_id LEFT JOIN attachments a ON a.message_id=m.id WHERE l.user_id=? ORDER BY m.id',(s['user_id'],)).fetchall()
             return self.reply(200,{'leads':[dict(x) for x in leads],'messages':[dict(x) for x in msgs],'history':[dict(x) for x in history]})
+        if path=='/api/support/guest':
+            from urllib.parse import parse_qs
+            query=parse_qs(urlparse(self.path).query)
+            ticket_id=parse_positive_id((query.get('ticket') or [''])[0]);access=(query.get('access') or [''])[0]
+            if ticket_id is None or not re.fullmatch(r'[A-Za-z0-9_-]{32,100}',access):return self.reply(400,{'error':'Укажите код обращения.'})
+            digest=hashlib.sha256(access.encode()).hexdigest()
+            with conn() as c:
+                ticket=c.execute('SELECT id,topic,status,created,updated FROM guest_support_tickets WHERE id=? AND access_hash=?',(ticket_id,digest)).fetchone()
+                if not ticket:return self.reply(404,{'error':'Обращение не найдено. Проверьте код доступа.'})
+                rows=c.execute('SELECT id,sender,body,created,seen FROM guest_support_messages WHERE ticket_id=? ORDER BY id',(ticket_id,)).fetchall()
+                c.execute("UPDATE guest_support_messages SET seen=1 WHERE ticket_id=? AND sender='admin' AND seen=0",(ticket_id,))
+            return self.reply(200,{'ticket':dict(ticket),'messages':[dict(x) for x in rows]})
         if path=='/api/support':
             s=self.require()
             if not s:return
@@ -441,10 +457,15 @@ class H(BaseHTTPRequestHandler):
             s=self.require(True)
             if not s:return
             with conn() as c:
-                tickets=c.execute("""SELECT t.id,t.user_id,t.topic,t.status,t.created,t.updated,u.name AS client_name,u.email AS client_email,(SELECT COUNT(*) FROM support_messages m WHERE m.ticket_id=t.id AND m.sender='client' AND m.seen=0) AS unread FROM support_tickets t JOIN users u ON u.id=t.user_id ORDER BY CASE t.status WHEN 'Новое' THEN 0 WHEN 'В работе' THEN 1 ELSE 2 END,t.updated DESC LIMIT 200""").fetchall()
+                linked=c.execute("""SELECT t.id,t.user_id,t.topic,t.status,t.created,t.updated,u.name AS client_name,u.email AS client_email,(SELECT COUNT(*) FROM support_messages m WHERE m.ticket_id=t.id AND m.sender='client' AND m.seen=0) AS unread,0 AS guest FROM support_tickets t JOIN users u ON u.id=t.user_id""").fetchall()
+                guests=c.execute("""SELECT t.id,COALESCE(u.id,0) AS user_id,t.topic,t.status,t.created,t.updated,t.name AS client_name,t.email AS client_email,(SELECT COUNT(*) FROM guest_support_messages m WHERE m.ticket_id=t.id AND m.sender='client' AND m.seen=0) AS unread,1 AS guest FROM guest_support_tickets t LEFT JOIN users u ON lower(u.email)=lower(t.email)""").fetchall()
                 c.execute("UPDATE support_messages SET seen=1 WHERE sender='client' AND seen=0")
-                messages=c.execute("SELECT id,ticket_id,sender,body,created,seen FROM support_messages ORDER BY id").fetchall()
-            return self.reply(200,{'tickets':[dict(x) for x in tickets],'messages':[dict(x) for x in messages]})
+                c.execute("UPDATE guest_support_messages SET seen=1 WHERE sender='client' AND seen=0")
+                messages1=c.execute("SELECT id,ticket_id,sender,body,created,seen,0 AS guest FROM support_messages ORDER BY id").fetchall()
+                messages2=c.execute("SELECT id,ticket_id,sender,body,created,seen,1 AS guest FROM guest_support_messages ORDER BY id").fetchall()
+            tickets=sorted([dict(x) for x in list(linked)+list(guests)],key=lambda x:x['updated'],reverse=True)[:200]
+            messages=[dict(x) for x in list(messages1)+list(messages2)]
+            return self.reply(200,{'tickets':tickets,'messages':messages})
         if path=='/api/admin/backup':
             s=self.require(True)
             if not s:return
@@ -1167,6 +1188,28 @@ class H(BaseHTTPRequestHandler):
             with conn() as c:c.execute('DELETE FROM sessions WHERE token=?',(token,))
             secure='; Secure' if self.headers.get('X-Forwarded-Proto')=='https' or os.getenv('RAILWAY_ENVIRONMENT') else ''
             return self.reply(200,{'ok':True},cookie='cabinet_session=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0'+secure)
+        if path=='/api/support/guest/create':
+            if not rate_ok('guest-support:'+ip,limit=5,period=3600):return self.reply(429,{'error':'Слишком много обращений. Попробуйте позже.'})
+            name=clean(d.get('name'),100);email=clean(d.get('email'),190).lower();contact=clean(d.get('contact'),120);topic=clean(d.get('topic'),100);body=clean(d.get('body'),3000)
+            if len(name)<2 or not re.fullmatch(r'[^\s@]+@[^\s@]+\.[^\s@]+',email) or len(contact)<3 or not topic or len(body)<5:return self.reply(400,{'error':'Заполните имя, корректный email, контакт, тему и описание проблемы.'})
+            access=secrets.token_urlsafe(32);digest=hashlib.sha256(access.encode()).hexdigest();now=int(time.time())
+            with conn() as c:
+                c.execute("INSERT INTO guest_support_tickets(name,email,contact,topic,status,access_hash,created,updated) VALUES(?,?,?,?, 'Новое',?,?,?)",(name,email,contact,topic,digest,now,now))
+                ticket_id=c.execute('SELECT last_insert_rowid()').fetchone()[0]
+                c.execute("INSERT INTO guest_support_messages(ticket_id,sender,body,created) VALUES(?,'client',?,?)",(ticket_id,body,now))
+                user=c.execute('SELECT id FROM users WHERE lower(email)=lower(?)',(email,)).fetchone()
+            record_admin_event('Новое гостевое обращение поддержки #'+str(ticket_id),True)
+            return self.reply(200,{'ok':True,'ticket_id':ticket_id,'access_code':access,'linked_user':bool(user)})
+        if path=='/api/support/guest/reply':
+            ticket_id=parse_positive_id(d.get('ticket_id'));access=clean(d.get('access_code'),100);body=clean(d.get('body'),3000)
+            if ticket_id is None or not re.fullmatch(r'[A-Za-z0-9_-]{32,100}',access) or not body:return self.reply(400,{'error':'Проверьте код обращения и текст сообщения.'})
+            digest=hashlib.sha256(access.encode()).hexdigest();now=int(time.time())
+            with conn() as c:
+                ticket=c.execute('SELECT id FROM guest_support_tickets WHERE id=? AND access_hash=?',(ticket_id,digest)).fetchone()
+                if not ticket:return self.reply(404,{'error':'Обращение не найдено. Проверьте код доступа.'})
+                c.execute("INSERT INTO guest_support_messages(ticket_id,sender,body,created) VALUES(?,'client',?,?)",(ticket_id,body,now))
+                c.execute("UPDATE guest_support_tickets SET status='Новое',updated=? WHERE id=?",(now,ticket_id))
+            return self.reply(200,{'ok':True})
         if path=='/api/support/tickets':
             s=self.require()
             if not s:return
@@ -1199,23 +1242,24 @@ class H(BaseHTTPRequestHandler):
             s=self.require(True)
             if not s:return
             if not self.check_csrf(s,d):return
-            ticket_id=parse_positive_id(d.get('ticket_id'));body=clean(d.get('body'),3000)
+            ticket_id=parse_positive_id(d.get('ticket_id'));body=clean(d.get('body'),3000);guest=bool(d.get('guest'))
             if ticket_id is None or not body:return self.reply(400,{'error':'Введите ответ.'})
-            now=int(time.time())
+            now=int(time.time());table='guest_support_tickets' if guest else 'support_tickets';msgtable='guest_support_messages' if guest else 'support_messages'
             with conn() as c:
-                if not c.execute('SELECT id FROM support_tickets WHERE id=?',(ticket_id,)).fetchone():return self.reply(404,{'error':'Обращение не найдено.'})
-                c.execute("INSERT INTO support_messages(ticket_id,sender,body,created) VALUES(?,'admin',?,?)",(ticket_id,body,now))
-                c.execute("UPDATE support_tickets SET status='Ожидает клиента',updated=? WHERE id=?",(now,ticket_id))
+                if not c.execute('SELECT id FROM '+table+' WHERE id=?',(ticket_id,)).fetchone():return self.reply(404,{'error':'Обращение не найдено.'})
+                c.execute("INSERT INTO "+msgtable+"(ticket_id,sender,body,created) VALUES(?,'admin',?,?)",(ticket_id,body,now))
+                c.execute("UPDATE "+table+" SET status='Ожидает клиента',updated=? WHERE id=?",(now,ticket_id))
             record_admin_event('Ответ в обращении поддержки #'+str(ticket_id),True)
             return self.reply(200,{'ok':True})
         if path=='/api/admin/support/status':
             s=self.require(True)
             if not s:return
             if not self.check_csrf(s,d):return
-            ticket_id=parse_positive_id(d.get('ticket_id'));status=clean(d.get('status'),40)
+            ticket_id=parse_positive_id(d.get('ticket_id'));status=clean(d.get('status'),40);guest=bool(d.get('guest'))
             if ticket_id is None or status not in ('Новое','В работе','Ожидает клиента','Решено'):return self.reply(400,{'error':'Недопустимый статус.'})
+            table='guest_support_tickets' if guest else 'support_tickets'
             with conn() as c:
-                cur=c.execute('UPDATE support_tickets SET status=?,updated=? WHERE id=?',(status,int(time.time()),ticket_id))
+                cur=c.execute('UPDATE '+table+' SET status=?,updated=? WHERE id=?',(status,int(time.time()),ticket_id))
                 if not cur.rowcount:return self.reply(404,{'error':'Обращение не найдено.'})
             record_admin_event('Изменён статус обращения поддержки #'+str(ticket_id),True)
             return self.reply(200,{'ok':True,'status':status})
