@@ -63,7 +63,11 @@ with conn() as c:
     CREATE INDEX IF NOT EXISTS idx_admin_tasks_due ON admin_tasks(status,due_at);\n    CREATE TABLE IF NOT EXISTS client_finances(id INTEGER PRIMARY KEY,user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,lead_id INTEGER REFERENCES leads(id) ON DELETE SET NULL,kind TEXT NOT NULL CHECK(kind IN ('income','expense')),amount_cents INTEGER NOT NULL CHECK(amount_cents>0),description TEXT NOT NULL DEFAULT '',occurred_at INTEGER NOT NULL,created INTEGER NOT NULL);\n    CREATE INDEX IF NOT EXISTS idx_client_finances_date ON client_finances(occurred_at DESC,id DESC);\n    CREATE INDEX IF NOT EXISTS idx_client_finances_user ON client_finances(user_id,occurred_at DESC);\n    CREATE TABLE IF NOT EXISTS consultation_slots(id INTEGER PRIMARY KEY,starts_at INTEGER NOT NULL,duration INTEGER NOT NULL DEFAULT 60,status TEXT NOT NULL DEFAULT 'available',user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,lead_id INTEGER REFERENCES leads(id) ON DELETE SET NULL,message TEXT NOT NULL DEFAULT '',created INTEGER NOT NULL,updated INTEGER NOT NULL,UNIQUE(starts_at));\n    CREATE INDEX IF NOT EXISTS idx_consultation_slots_status_date ON consultation_slots(status,starts_at);
     CREATE TABLE IF NOT EXISTS client_notes(id INTEGER PRIMARY KEY,user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,admin_label TEXT NOT NULL,body TEXT NOT NULL,created INTEGER NOT NULL);
     CREATE TABLE IF NOT EXISTS access_recovery_requests(id INTEGER PRIMARY KEY,user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,email TEXT NOT NULL,contact TEXT NOT NULL,ticket_hash TEXT NOT NULL UNIQUE,message TEXT NOT NULL DEFAULT '',reply TEXT NOT NULL DEFAULT '',status TEXT NOT NULL DEFAULT 'Ожидает проверки',created INTEGER NOT NULL,replied INTEGER);
+    CREATE TABLE IF NOT EXISTS support_tickets(id INTEGER PRIMARY KEY,user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,topic TEXT NOT NULL,status TEXT NOT NULL DEFAULT 'Новое',created INTEGER NOT NULL,updated INTEGER NOT NULL);
+    CREATE TABLE IF NOT EXISTS support_messages(id INTEGER PRIMARY KEY,ticket_id INTEGER NOT NULL REFERENCES support_tickets(id) ON DELETE CASCADE,sender TEXT NOT NULL CHECK(sender IN ('client','admin')),body TEXT NOT NULL,created INTEGER NOT NULL,seen INTEGER NOT NULL DEFAULT 0);
     CREATE INDEX IF NOT EXISTS idx_access_recovery_status ON access_recovery_requests(status,created DESC);
+    CREATE INDEX IF NOT EXISTS idx_support_tickets_user ON support_tickets(user_id,updated DESC);
+    CREATE INDEX IF NOT EXISTS idx_support_messages_ticket ON support_messages(ticket_id,id);
     CREATE INDEX IF NOT EXISTS idx_leads_user_created ON leads(user_id,created DESC);
     CREATE INDEX IF NOT EXISTS idx_messages_lead_id ON messages(lead_id,id);
     CREATE INDEX IF NOT EXISTS idx_messages_unread ON messages(sender,seen,lead_id);
@@ -425,6 +429,21 @@ class H(BaseHTTPRequestHandler):
                 history=c.execute('SELECT h.lead_id,h.old_status,h.new_status,h.changed_by,h.created FROM status_history h JOIN leads l ON l.id=h.lead_id WHERE l.user_id=? ORDER BY h.id',(s['user_id'],)).fetchall()
                 msgs=c.execute('SELECT m.id,m.lead_id,m.sender,m.body,m.created,m.seen,a.id AS attachment_id,a.filename AS attachment_name,a.mime AS attachment_mime,a.size AS attachment_size FROM messages m JOIN leads l ON l.id=m.lead_id LEFT JOIN attachments a ON a.message_id=m.id WHERE l.user_id=? ORDER BY m.id',(s['user_id'],)).fetchall()
             return self.reply(200,{'leads':[dict(x) for x in leads],'messages':[dict(x) for x in msgs],'history':[dict(x) for x in history]})
+        if path=='/api/support':
+            s=self.require()
+            if not s:return
+            with conn() as c:
+                tickets=c.execute("""SELECT t.id,t.topic,t.status,t.created,t.updated,(SELECT COUNT(*) FROM support_messages m WHERE m.ticket_id=t.id AND m.sender='admin' AND m.seen=0) AS unread FROM support_tickets t WHERE t.user_id=? ORDER BY t.updated DESC,t.id DESC""",(s['user_id'],)).fetchall()
+                c.execute("UPDATE support_messages SET seen=1 WHERE sender='admin' AND seen=0 AND ticket_id IN (SELECT id FROM support_tickets WHERE user_id=?)",(s['user_id'],))
+                messages=c.execute("SELECT m.id,m.ticket_id,m.sender,m.body,m.created,m.seen FROM support_messages m JOIN support_tickets t ON t.id=m.ticket_id WHERE t.user_id=? ORDER BY m.id",(s['user_id'],)).fetchall()
+            return self.reply(200,{'tickets':[dict(x) for x in tickets],'messages':[dict(x) for x in messages]})
+        if path=='/api/admin/support':
+            s=self.require(True)
+            if not s:return
+            with conn() as c:
+                tickets=c.execute("""SELECT t.id,t.user_id,t.topic,t.status,t.created,t.updated,u.name AS client_name,u.email AS client_email,(SELECT COUNT(*) FROM support_messages m WHERE m.ticket_id=t.id AND m.sender='client' AND m.seen=0) AS unread FROM support_tickets t JOIN users u ON u.id=t.user_id ORDER BY CASE t.status WHEN 'Новое' THEN 0 WHEN 'В работе' THEN 1 ELSE 2 END,t.updated DESC LIMIT 200""").fetchall()
+                messages=c.execute("SELECT id,ticket_id,sender,body,created,seen FROM support_messages ORDER BY id").fetchall()
+            return self.reply(200,{'tickets':[dict(x) for x in tickets],'messages':[dict(x) for x in messages]})
         if path=='/api/admin/backup':
             s=self.require(True)
             if not s:return
@@ -1147,6 +1166,58 @@ class H(BaseHTTPRequestHandler):
             with conn() as c:c.execute('DELETE FROM sessions WHERE token=?',(token,))
             secure='; Secure' if self.headers.get('X-Forwarded-Proto')=='https' or os.getenv('RAILWAY_ENVIRONMENT') else ''
             return self.reply(200,{'ok':True},cookie='cabinet_session=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0'+secure)
+        if path=='/api/support/tickets':
+            s=self.require()
+            if not s:return
+            if s['admin']:return self.reply(403,{'error':'Создавать обращения поддержки можно из клиентского кабинета.'})
+            if not self.check_csrf(s,d):return
+            topic=clean(d.get('topic'),100);body=clean(d.get('body'),3000)
+            if not topic or len(body)<5:return self.reply(400,{'error':'Укажите тему и опишите проблему (минимум 5 символов).'})
+            now=int(time.time())
+            with conn() as c:
+                c.execute("INSERT INTO support_tickets(user_id,topic,status,created,updated) VALUES(?,?,'Новое',?,?)",(s['user_id'],topic,now,now))
+                ticket_id=c.execute('SELECT last_insert_rowid()').fetchone()[0]
+                c.execute("INSERT INTO support_messages(ticket_id,sender,body,created) VALUES(?,'client',?,?)",(ticket_id,body,now))
+            return self.reply(200,{'ok':True,'ticket_id':ticket_id})
+        if path=='/api/support/message':
+            s=self.require()
+            if not s:return
+            if s['admin']:return self.reply(403,{'error':'Недопустимая сессия.'})
+            if not self.check_csrf(s,d):return
+            ticket_id=parse_positive_id(d.get('ticket_id'));body=clean(d.get('body'),3000)
+            if ticket_id is None or not body:return self.reply(400,{'error':'Введите сообщение.'})
+            now=int(time.time())
+            with conn() as c:
+                ticket=c.execute('SELECT status FROM support_tickets WHERE id=? AND user_id=?',(ticket_id,s['user_id'])).fetchone()
+                if not ticket:return self.reply(404,{'error':'Обращение не найдено.'})
+                new_status='Новое' if ticket['status']=='Решено' else 'В работе'
+                c.execute("INSERT INTO support_messages(ticket_id,sender,body,created) VALUES(?,'client',?,?)",(ticket_id,body,now))
+                c.execute('UPDATE support_tickets SET status=?,updated=? WHERE id=?',(new_status,now,ticket_id))
+            return self.reply(200,{'ok':True})
+        if path=='/api/admin/support/reply':
+            s=self.require(True)
+            if not s:return
+            if not self.check_csrf(s,d):return
+            ticket_id=parse_positive_id(d.get('ticket_id'));body=clean(d.get('body'),3000)
+            if ticket_id is None or not body:return self.reply(400,{'error':'Введите ответ.'})
+            now=int(time.time())
+            with conn() as c:
+                if not c.execute('SELECT id FROM support_tickets WHERE id=?',(ticket_id,)).fetchone():return self.reply(404,{'error':'Обращение не найдено.'})
+                c.execute("INSERT INTO support_messages(ticket_id,sender,body,created) VALUES(?,'admin',?,?)",(ticket_id,body,now))
+                c.execute("UPDATE support_tickets SET status='Ожидает клиента',updated=? WHERE id=?",(now,ticket_id))
+            record_admin_event('Ответ в обращении поддержки #'+str(ticket_id),True)
+            return self.reply(200,{'ok':True})
+        if path=='/api/admin/support/status':
+            s=self.require(True)
+            if not s:return
+            if not self.check_csrf(s,d):return
+            ticket_id=parse_positive_id(d.get('ticket_id'));status=clean(d.get('status'),40)
+            if ticket_id is None or status not in ('Новое','В работе','Ожидает клиента','Решено'):return self.reply(400,{'error':'Недопустимый статус.'})
+            with conn() as c:
+                cur=c.execute('UPDATE support_tickets SET status=?,updated=? WHERE id=?',(status,int(time.time()),ticket_id))
+                if not cur.rowcount:return self.reply(404,{'error':'Обращение не найдено.'})
+            record_admin_event('Изменён статус обращения поддержки #'+str(ticket_id),True)
+            return self.reply(200,{'ok':True,'status':status})
         if path=='/api/leads':
             s=self.require()
             if not s:return
